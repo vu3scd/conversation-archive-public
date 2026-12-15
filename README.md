@@ -6,7 +6,11 @@ Conversation Archive is an offline macOS app for keeping a separate, encrypted a
 
 **Requires macOS 14 or later.** The universal app supports Intel and Apple Silicon.
 
-## Build and install
+## Download and install
+
+Visit [GitHub Releases](https://github.com/vu3scd/conversation-archive-public/releases) for packaged builds. If you download an app ZIP, extract it and move **Conversation Archive.app** to **Applications**. The alpha build is ad hoc signed and is not notarized by Apple.
+
+## Build from source
 
 Run `./build.sh` on a Mac with the macOS command-line tools. Open the app from
 `build/` or move it to Applications. The build script signs the app locally.
