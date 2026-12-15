@@ -47,6 +47,6 @@ This guide covers the public v0.6.0 alpha (build 13). Check the version and buil
 
 ## Report a problem
 
-Use the [public alpha feedback tracker](https://github.com/vu3scd/conversation-archive-alpha-feedback/issues/new/choose). Include the app version and build, macOS version, Mac architecture, Signal Desktop version for import issues, import source, steps to reproduce, and the exact error text. For verification issues, describe the affected category and whether it changed after a repeat import.
+Use the [GitHub Issues](https://github.com/vu3scd/conversation-archive-public/issues/new/choose). Include the app version and build, macOS version, Mac architecture, Signal Desktop version for import issues, import source, steps to reproduce, and the exact error text. For verification issues, describe the affected category and whether it changed after a repeat import.
 
 Keep chats, contact names, attachments, archive files, passwords, recovery keys, and unredacted screenshots out of public reports. Share sensitive details with Sumit privately if needed.
