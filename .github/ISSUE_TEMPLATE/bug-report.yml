@@ -1,0 +1,28 @@
+name: Bug report
+description: Report a crash, error, or unexpected result
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: "Reports are public. Remove private chats, contact details, passwords, recovery keys, and archive files before posting."
+  - type: input
+    id: environment
+    attributes:
+      label: App version and Mac
+      description: Include app version and build, macOS version, and Intel or Apple silicon.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: For import issues, include the import source and Signal Desktop version.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and actual behavior
+      description: Include the exact error message with private details removed.
+    validations:
+      required: true
