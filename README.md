@@ -114,6 +114,10 @@ Use **Archive Tools → Copy Archive to Drive…** from an unlocked archive. Kee
 
 Run `./build.sh` with the macOS command-line tools to build an ad hoc signed universal app in `build/`. The [development guide](docs/DEVELOPMENT.md) covers source layout, validation, and release publication. The [read-only media diagnostic](scripts/diagnose-archive-media.sh) reports aggregate attachment comparisons and prompts for any credentials locally.
 
+## Troubleshooting
+
+See [Troubleshooting and known issues](docs/TROUBLESHOOTING.md) for installation, sign-in, import errors, and attachment verification.
+
 ## Feedback
 
 Use the [alpha feedback tracker](https://github.com/vu3scd/conversation-archive-alpha-feedback/issues/new/choose) to report a bug or suggest an improvement. Include the app version and build, macOS version, and steps to reproduce. Reports are public. Remove private messages, contact names, and credentials from any text or screenshots you share.
