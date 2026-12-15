@@ -120,7 +120,7 @@ See [Troubleshooting and known issues](docs/TROUBLESHOOTING.md) for installation
 
 ## Feedback
 
-Use the [alpha feedback tracker](https://github.com/vu3scd/conversation-archive-alpha-feedback/issues/new/choose) to report a bug or suggest an improvement. Include the app version and build, macOS version, and steps to reproduce. Reports are public. Remove private messages, contact names, and credentials from any text or screenshots you share.
+Use the [GitHub Issues](https://github.com/vu3scd/conversation-archive-public/issues/new/choose) to report a bug or suggest an improvement. Include the app version and build, macOS version, and steps to reproduce. Reports are public. Remove private messages, contact names, and credentials from any text or screenshots you share.
 
 ## License
 
