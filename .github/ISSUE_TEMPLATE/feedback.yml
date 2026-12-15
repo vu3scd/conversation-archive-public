@@ -1,0 +1,18 @@
+name: Feedback or feature request
+description: Suggest an improvement or tell us about your alpha experience
+title: "[Feedback] "
+body:
+  - type: markdown
+    attributes:
+      value: "Reports are public. Use examples that do not contain private Signal data or credentials."
+  - type: textarea
+    id: feedback
+    attributes:
+      label: What would you like us to know?
+      description: Describe what you were trying to do and what would make it easier.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version and build
