@@ -68,17 +68,8 @@ Run `scripts/diagnose-archive-media.sh <archive-folder> <backup-snapshot-folder>
 for a read-only comparison. Enter passwords only at the local prompts. The
 diagnostic prints aggregate counts.
 
-## Alpha feedback and triage
+## Feedback and triage
 
-Set up the separate public tracker with `./scripts/setup-alpha-feedback.sh`
-from a GitHub-authenticated Mac Terminal. The setup creates issue forms,
-status labels, and a tester checklist in `conversation-archive-alpha-feedback`.
-Testers can file issues without a collaborator invitation. Share the app build privately and direct sensitive reports to a private channel.
+Use [GitHub Issues](https://github.com/vu3scd/conversation-archive-public/issues/new/choose) in this repository for bug reports and feedback. Reports are public. Keep private data out of reports and request sanitized reproduction steps when needed.
 
-Review open issues labelled `needs-triage`, including recent comments. Confirm
-the affected build, installation or import path, and whether the report
-reproduces. Mark the report `needs-info` or `confirmed` and remove the previous
-status label. Use `in-progress` while working and `needs-retest` when an updated
-build is ready. Record the fixed build on the issue and close it after
-verification. Use `blocker` in addition to a status for issues that prevent a
-core workflow. Do not copy private tester data into the source repository.
+Review new issues and comments. Confirm reproducible bugs, link the fix, and ask the reporter to retest on the next build as needed.
