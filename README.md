@@ -12,7 +12,7 @@ Visit [GitHub Releases](https://github.com/vu3scd/conversation-archive-public/re
 
 ## Build from source
 
-Run `./build.sh` on a Mac with the macOS command-line tools. Open the app from
+Run `bash ./test.sh` to execute the standalone protobuf and bounded-file regression tests. Run `./build.sh` on a Mac with the macOS command-line tools to build the universal app. Open the app from
 `build/` or move it to Applications. The build script signs the app locally.
 
 ## Screenshots
@@ -30,6 +30,23 @@ Run `./build.sh` on a Mac with the macOS command-line tools. Open the app from
 | Import directly from Signal Desktop | Signal Desktop installed in `/Applications`, a local database using **schema 1890**, Node.js, and macOS Keychain authorization. The Node.js architecture must match Signal’s installed SQLCipher module. Node.js is checked in `~/.local/bin`, `/opt/homebrew/bin`, and `/usr/local/bin`. |
 | Import from a Signal Backup | A supported version 1 Signal Desktop backup snapshot and its Signal recovery key. Keep the shared `files` folder alongside the dated snapshot folders to make its attachments available. |
 | Sign in with Touch ID | v0.6.0 or later, a compatible Mac, enrolled Touch ID, and Touch ID enabled in the application. |
+
+## Import safety and recovery backups
+
+Before every import, Conversation Archive now creates a separate recovery snapshot containing the encrypted `archive.db` and the archive's `Media` folder. Snapshots are stored under `ImportBackups/` inside the selected archive folder. If an import or its final database save fails, the app attempts to restore the pre-import database and media automatically. If the recovery snapshot cannot be created, the import is cancelled before archive data is changed.
+
+These snapshots are retained after successful imports as well as failed imports. They can consume significant disk space, especially for archives with many attachments. Do not delete them until you have a separate verified backup. The recovery snapshots contain encrypted archive data and should still be treated as sensitive.
+
+## Work in progress (not yet included in a published release)
+
+The current research branch is evaluating additional Signal compatibility improvements. These changes are not part of the latest published app build and should not be treated as released functionality.
+
+- Direct Signal Desktop import is being extended to retain message edit history and reactions, including historical attachment counts.
+- The Verification Report is being extended with aggregate import coverage and skipped-record diagnostics.
+- The v1 backup reader is being regression-tested for message revisions, reactions and media-kind metadata.
+- Newer Signal message-backup v2 support is under separate design review. The v2 implementation plan explicitly keeps its cryptographic and framing path separate from the existing v1 reader.
+
+See [Signal backup compatibility review](docs/SIGNAL_BACKUP_COMPATIBILITY_REVIEW.md) and [Signal v2 backup implementation plan](docs/SIGNAL_V2_BACKUP_IMPLEMENTATION_PLAN.md).
 
 ## Release history by version
 

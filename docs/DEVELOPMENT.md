@@ -19,6 +19,7 @@ Conversation Archive is a native SwiftUI app targeting macOS 14 or later. It bui
 1. Start a short-lived branch from `main` for each change.
 2. Build locally with `./build.sh`. Open `build/Conversation Archive.app`.
 3. With a synthetic backup, check import and reimport, unlock after relaunch, and exercise any workflow you changed. For UI changes, check menus and shortcuts in both locked and unlocked states.
+4. Verify import recovery: confirm a pre-import snapshot is created under `ImportBackups/`, confirm a backup failure aborts before mutation, and inject a controlled failure after media staging to verify both `archive.db` and `Media` are restored. Confirm successful imports retain their recovery snapshots.
 4. Review the diff before merging. Keep real Signal backups, decrypted exports, archives and recovery material outside the repository.
 
 ## Release checklist

@@ -3,63 +3,6 @@ import CryptoKit
 import CommonCrypto
 import zlib
 
-enum ArchiveError: LocalizedError {
-    case format, authentication, key, missing, large
-    var errorDescription: String? {
-        switch self {
-        case .format: "The backup format is unsupported or the file is damaged."
-        case .authentication: "Authentication failed. Check the key or password and the integrity of the file."
-        case .key: "Enter the 64-character Signal backup recovery key."
-        case .missing: "This attachment was unavailable in the imported backups."
-        case .large: "This file is too large for in-memory preview."
-        }
-    }
-}
-
-struct Proto {
-    var numbers: [Int: UInt64] = [:]
-    var blobs: [Int: [Data]] = [:]
-    init(_ bytes: Data) throws {
-        var cursor = bytes.startIndex
-        while cursor < bytes.endIndex {
-            let tag = try Self.varint(bytes, &cursor)
-            let field = Int(tag >> 3)
-            guard field > 0 else { throw ArchiveError.format }
-            switch tag & 7 {
-            case 0: numbers[field] = try Self.varint(bytes, &cursor)
-            case 1: _ = try Self.take(bytes, &cursor, 8)
-            case 2:
-                let length = try Self.varint(bytes, &cursor)
-                blobs[field, default: []].append(try Self.take(bytes, &cursor, length))
-            case 5: _ = try Self.take(bytes, &cursor, 4)
-            default: throw ArchiveError.format
-            }
-        }
-    }
-    func data(_ field: Int) -> Data { blobs[field]?.last ?? Data() }
-    func string(_ field: Int) -> String { String(decoding: data(field), as: UTF8.self) }
-    func child(_ field: Int) throws -> Proto { try Proto(data(field)) }
-    func children(_ field: Int) throws -> [Proto] { try (blobs[field] ?? []).map(Proto.init) }
-    static func take(_ data: Data, _ cursor: inout Int, _ length: UInt64) throws -> Data {
-        guard length <= UInt64(data.endIndex - cursor) else { throw ArchiveError.format }
-        let end = cursor + Int(length)
-        defer { cursor = end }
-        return data[cursor..<end]
-    }
-    static func varint(_ data: Data, _ cursor: inout Int) throws -> UInt64 {
-        var result: UInt64 = 0
-        for shift in stride(from: 0, through: 63, by: 7) {
-            guard cursor < data.endIndex else { throw ArchiveError.format }
-            let byte = data[cursor]
-            cursor += 1
-            guard shift < 63 || byte < 2 else { throw ArchiveError.format }
-            result |= UInt64(byte & 127) << shift
-            if byte < 128 { return result }
-        }
-        throw ArchiveError.format
-    }
-}
-
 extension Data {
     var hex: String { map { String(format: "%02x", $0) }.joined() }
     var sha: Data { Data(SHA256.hash(data: self)) }
@@ -206,9 +149,10 @@ struct Attachment: Codable, Identifiable {
     let hash: Data
     let size: Int
     let caption: String
+    let mediaKind: String?
     var id: String { key.count == 64 && hash.count == 32 ? (hash + key).sha.hex : name + type + caption }
     var encryptedName: String? { key.count == 64 && hash.count == 32 ? id : nil }
-    init(_ pointer: Proto) throws {
+    init(_ pointer: Proto, mediaKind: String? = nil) throws {
         let locator = try pointer.child(13)
         name = pointer.string(7).isEmpty ? "Attachment" : pointer.string(7)
         type = pointer.string(4)
@@ -216,6 +160,7 @@ struct Attachment: Codable, Identifiable {
         key = locator.data(9)
         hash = locator.data(10)
         size = Int(locator.numbers[3] ?? 0)
+        self.mediaKind = mediaKind
     }
     init(name: String, type: String, key: Data, hash: Data, size: Int, caption: String) {
         self.name = name
@@ -224,6 +169,7 @@ struct Attachment: Codable, Identifiable {
         self.hash = hash
         self.size = size
         self.caption = caption
+        self.mediaKind = nil
     }
 
     func verify(at root: URL) throws {
@@ -291,8 +237,8 @@ struct Attachment: Codable, Identifiable {
         guard let encryptedName else { throw ArchiveError.missing }
         let url = root.appendingPathComponent(encryptedName)
         guard FileManager.default.fileExists(atPath: url.path) else { throw ArchiveError.missing }
-        let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
-        guard bytes.count <= 512 * 1024 * 1024 else { throw ArchiveError.large }
+        let bytes = try readBoundedFile(url, maximumBytes: 512 * 1024 * 1024,
+                                        options: .mappedIfSafe)
         let plain = try openEnvelope(bytes, mac: Data(key.suffix(32)), key: Data(key.prefix(32)))
         guard size <= plain.count else { throw ArchiveError.format }
         let result = Data(plain.prefix(size))
@@ -342,6 +288,22 @@ struct CallRecord: Codable {
     }
 }
 
+struct MessageRevision: Codable, Identifiable {
+    let timestamp: UInt64
+    let text: String
+    let attachmentCount: Int
+    var id: String { "\(timestamp):\(text):\(attachmentCount)" }
+    var date: Date { Date(timeIntervalSince1970: Double(timestamp) / 1000) }
+}
+
+struct MessageReaction: Codable, Identifiable {
+    let emoji: String
+    let author: String
+    let timestamp: UInt64?
+    var id: String { "\(emoji):\(author):\(timestamp ?? 0)" }
+    var date: Date? { timestamp.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
+}
+
 struct Entry: Codable, Identifiable {
     var id: String
     var conversation: String
@@ -356,6 +318,8 @@ struct Entry: Codable, Identifiable {
     let snapshot: UInt64
     var readReceipts: [ReadReceipt]?
     var call: CallRecord?
+    var revisions: [MessageRevision]? = nil
+    var reactions: [MessageReaction]? = nil
     var date: Date { Date(timeIntervalSince1970: Double(timestamp) / 1000) }
 }
 
@@ -371,6 +335,7 @@ struct ArchiveImport {
     let fingerprint: String
     let mediaRoot: URL
     var desktopMediaCounts: [String: Int]?
+    var desktopImportCounts: [String: Int]?
 }
 
 enum SignalBackup {
@@ -382,7 +347,8 @@ enum SignalBackup {
             throw ArchiveError.key
         }
         let backupKey = derive(Data(canonical.utf8), Data("20240801_SIGNAL_BACKUP_KEY".utf8), 32)
-        let metadata = try Proto(Data(contentsOf: folder.appendingPathComponent("metadata")))
+        let metadataURL = folder.appendingPathComponent("metadata")
+        let metadata = try Proto(readBoundedFile(metadataURL, maximumBytes: 1024 * 1024))
         let encrypted = try metadata.child(2)
         guard metadata.numbers[1] == 1, encrypted.data(1).count == 12, encrypted.data(2).count == 16 else {
             throw ArchiveError.format
@@ -391,8 +357,9 @@ enum SignalBackup {
         let backupID = try aes(encrypted.data(2), key: metadataKey,
                                iv: encrypted.data(1) + Data(repeating: 0, count: 4), ctr: true)
         let keys = derive(backupKey, Data("20241007_SIGNAL_BACKUP_ENCRYPT_MESSAGE_BACKUP:".utf8) + backupID, 64)
-        let envelope = try Data(contentsOf: folder.appendingPathComponent("main"), options: .mappedIfSafe)
-        guard envelope.count < 256 * 1024 * 1024 else { throw ArchiveError.large }
+        let envelopeURL = folder.appendingPathComponent("main")
+        let envelope = try readBoundedFile(envelopeURL, maximumBytes: 256 * 1024 * 1024 - 1,
+                                           options: .mappedIfSafe)
         let fingerprint = envelope.sha.hex
         let data = try inflateArchive(openEnvelope(envelope, mac: Data(keys.prefix(32)), key: Data(keys.suffix(32))))
         let mediaRoot = folder.deletingLastPathComponent().appendingPathComponent("files")
@@ -445,14 +412,26 @@ enum SignalBackup {
             let sticker = try item.child(13).child(1)
             let story = try item.child(19)
             let storyReply = try story.child(1)
-            var attachments = try standard.children(3).map { try Attachment($0.child(1)) }
+            var attachments = try standard.children(3).map { messageAttachment -> Attachment in
+                let flag = messageAttachment.numbers[2]
+                let kind: String?
+                switch flag {
+                case 1: kind = "Voice message"
+                case 2: kind = "Borderless media"
+                case 3: kind = "GIF"
+                default: kind = nil
+                }
+                return try Attachment(messageAttachment.child(1), mediaKind: kind)
+            }
             attachments += try previews.filter { $0.blobs[3] != nil }.map { try Attachment($0.child(3)) }
-            if sticker.blobs[5] != nil { attachments.append(try Attachment(sticker.child(5))) }
+            if sticker.blobs[5] != nil { attachments.append(try Attachment(sticker.child(5), mediaKind: "Sticker")) }
             if standard.blobs[5] != nil { attachments.append(try Attachment(standard.child(5))) }
             if storyReply.blobs[2] != nil { attachments.append(try Attachment(storyReply.child(2))) }
             if item.blobs[18] != nil {
                 let viewOnce = try item.child(18)
-                if viewOnce.blobs[1] != nil { attachments.append(try Attachment(viewOnce.child(1).child(1))) }
+                if viewOnce.blobs[1] != nil {
+                    attachments.append(try Attachment(viewOnce.child(1).child(1), mediaKind: "View-once"))
+                }
             }
             var body = try standard.child(2).string(1)
             if body.isEmpty && item.blobs[11] == nil {
@@ -466,6 +445,27 @@ enum SignalBackup {
                     body = labels.keys.sorted().first(where: { item.blobs[$0] != nil }).flatMap { labels[$0] }
                         ?? "Unsupported message"
                 }
+            }
+            let revisions = try item.children(6).compactMap { revision -> MessageRevision? in
+                guard let revisionTime = revision.numbers[3] else { return nil }
+                let revisionStandard = try revision.child(11)
+                let revisionText = try revisionStandard.child(2).string(1)
+                let revisionAttachmentCount = try revisionStandard.children(3).count
+                return MessageRevision(timestamp: revisionTime, text: revisionText,
+                                       attachmentCount: revisionAttachmentCount)
+            }
+            var reactionRecords = try standard.children(6)
+            reactionRecords += try item.child(12).children(2)
+            reactionRecords += try item.child(13).children(2)
+            reactionRecords += try item.child(18).children(2)
+            reactionRecords += try item.child(19).children(3)
+            reactionRecords += try item.child(20).children(5)
+            let reactions = reactionRecords.compactMap { reaction -> MessageReaction? in
+                let emoji = reaction.string(1)
+                guard !emoji.isEmpty, let authorID = reaction.numbers[2],
+                      let reactionAuthor = recipients[authorID] else { return nil }
+                return MessageReaction(emoji: emoji, author: reactionAuthor.1,
+                                       timestamp: reaction.numbers[3])
             }
             let call = try Self.callRecord(in: item.child(15), fallback: timestamp, recipients: recipients)
             let receipts = try item.child(9).children(1).compactMap { status -> ReadReceipt? in
@@ -481,7 +481,9 @@ enum SignalBackup {
                 name: thread.1, author: author.1, timestamp: timestamp, outgoing: item.blobs[9] != nil,
                 text: call?.type ?? body, quote: try standard.child(1).child(3).string(1),
                 links: previews.map { $0.string(1) }, attachments: attachments, snapshot: snapshotTime,
-                readReceipts: receipts.isEmpty ? nil : ReadReceipt.merge(receipts, nil), call: call))
+                readReceipts: receipts.isEmpty ? nil : ReadReceipt.merge(receipts, nil), call: call,
+                revisions: revisions.isEmpty ? nil : revisions,
+                reactions: reactions.isEmpty ? nil : reactions))
         }
         return ArchiveImport(entries: result, fingerprint: fingerprint, mediaRoot: mediaRoot)
     }
