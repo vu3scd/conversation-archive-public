@@ -11,7 +11,7 @@ enum ArchiveError: LocalizedError {
         case .authentication: "Authentication failed. Check the key or password and the integrity of the file."
         case .key: "Enter the 64-character Signal backup recovery key."
         case .missing: "This attachment was unavailable in the imported backups."
-        case .large: "This file is too large for in-memory preview."
+        case .large: "This file exceeds the supported size limit."
         }
     }
 }
@@ -19,6 +19,7 @@ enum ArchiveError: LocalizedError {
 // Check the on-disk size before asking Foundation to map or load a file.
 // Keep the post-read check as a second guard in case the file changes meanwhile.
 func readBoundedFile(_ url: URL, maximumBytes: Int, options: Data.ReadingOptions = []) throws -> Data {
+    guard maximumBytes >= 0 else { throw ArchiveError.format }
     let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
     guard let size = attributes[.size] as? NSNumber, size.int64Value >= 0 else {
         throw ArchiveError.format
