@@ -8,7 +8,7 @@ cache="$(mktemp -d)"
 trap 'rm -rf "$cache"' EXIT
 for architecture in arm64 x86_64; do
     swiftc -O -module-cache-path "$cache" -target "$architecture-apple-macos14.0" \
-        "$source_dir/AppLogin.swift" "$source_dir/Archive.swift" "$source_dir/Store.swift" "$source_dir/Reader.swift" "$source_dir/SignalDesktopImport.swift" \
+        "$source_dir/AppLogin.swift" "$source_dir/Proto.swift" "$source_dir/Archive.swift" "$source_dir/Store.swift" "$source_dir/Reader.swift" "$source_dir/SignalDesktopImport.swift" \
         -lz -o "$cache/$architecture"
 done
 lipo -create "$cache/arm64" "$cache/x86_64" -output "$app/Contents/MacOS/ConversationArchive"
