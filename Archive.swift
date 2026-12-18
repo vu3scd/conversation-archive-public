@@ -458,6 +458,7 @@ enum SignalBackup {
             reactionRecords += try item.child(13).children(2)
             reactionRecords += try item.child(18).children(2)
             reactionRecords += try item.child(19).children(3)
+            reactionRecords += try item.child(20).children(5)
             let reactions = reactionRecords.compactMap { reaction -> MessageReaction? in
                 let emoji = reaction.string(1)
                 guard !emoji.isEmpty, let authorID = reaction.numbers[2],
