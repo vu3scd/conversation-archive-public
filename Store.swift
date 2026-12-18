@@ -276,7 +276,9 @@ struct Store {
                             quote: newest.quote, links: deleted ? previous.links : newest.links,
                             attachments: preferred + earlier, snapshot: newest.snapshot,
                             readReceipts: ReadReceipt.merge(newest.readReceipts, (sameMessage || hasSupplementalMedia) ? previous.readReceipts : nil),
-                            call: newest.call?.retainingEnd(from: previous.call) ?? previous.call)
+                            call: newest.call?.retainingEnd(from: previous.call) ?? previous.call,
+                            revisions: newest.revisions ?? previous.revisions,
+                            reactions: sameMessage ? (newest.reactions ?? previous.reactions) : newest.reactions)
                     } else {
                         archive.messages[entry.id] = entry
                     }
