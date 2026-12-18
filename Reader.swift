@@ -835,6 +835,13 @@ struct Reader: View {
                     Text("Archive attachment references repaired from Signal Desktop · \(repaired)")
                         .font(.callout)
                 }
+                if let counts = receipt.desktopImportCounts {
+                    DisclosureGroup("Signal Desktop import coverage") {
+                        ForEach(counts.keys.sorted(), id: \.self) { label in
+                            Text("\(label) · \(counts[label, default: 0])")
+                        }
+                    }
+                }
                 if let counts = receipt.desktopMediaCounts {
                     DisclosureGroup("Signal Desktop attachment check") {
                         ForEach(counts.keys.sorted(), id: \.self) { reason in
