@@ -335,6 +335,7 @@ struct ArchiveImport {
     let fingerprint: String
     let mediaRoot: URL
     var desktopMediaCounts: [String: Int]?
+    var desktopImportCounts: [String: Int]?
 }
 
 enum SignalBackup {
