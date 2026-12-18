@@ -6,6 +6,7 @@ extension SignalDesktop {
         let messages: [Message]
         let calls: [Call]
         let attachments: [Media]
+        let reactions: [Reaction]
     }
 
     private struct Conversation: Decodable {
@@ -41,6 +42,13 @@ extension SignalDesktop {
         let sent_at: UInt64
     }
 
+    private struct Reaction: Decodable {
+        let emoji: String?
+        let fromId: String?
+        let messageId: String?
+        let timestamp: Int64?
+    }
+
     private struct Call: Decodable {
         let callId, peerId, mode, type, direction, status: String
         let timestamp: UInt64
@@ -57,6 +65,7 @@ extension SignalDesktop {
         let messageId: String
         let path, localKey, plaintextHash, contentType, fileName, caption: String?
         let size: Int?
+        let editHistoryIndex: Int
     }
 
     private struct DesktopJSON {
@@ -123,7 +132,14 @@ extension SignalDesktop {
     private static func makeBatch(_ rows: RowSet, fingerprint: String, mediaRoot: URL) throws -> ArchiveImport {
         let conversations = Dictionary(uniqueKeysWithValues: rows.conversations.map { ($0.id, $0) })
         let calls = Dictionary(uniqueKeysWithValues: rows.calls.map { ($0.callId, $0) })
-        let attachments = Dictionary(grouping: rows.attachments, by: \.messageId)
+        let attachments = Dictionary(grouping: rows.attachments.filter { $0.editHistoryIndex == -1 }, by: \.messageId)
+        let revisionAttachmentCounts = Dictionary(grouping: rows.attachments.filter { $0.editHistoryIndex >= 0 }) {
+            $0.messageId + ":" + String($0.editHistoryIndex)
+        }.mapValues(\.count)
+        let reactions = Dictionary(grouping: rows.reactions.filter {
+            guard let messageId = $0.messageId, !$0.emoji.isEmptyOrNil else { return false }
+            return !messageId.isEmpty
+        }, by: { $0.messageId ?? "" })
         let names = Dictionary(rows.conversations.map { ($0.identity, $0.title) }, uniquingKeysWith: { first, _ in first })
         let profileID = Data(profile.path.utf8).sha.hex
         let namespace = "desktop-" + profileID
@@ -153,6 +169,21 @@ extension SignalDesktop {
                 return ReadReceipt(recipient: target.identity, name: target.title, status: stateName, timestamp: timestamp)
             }
             let media = try (attachments[message.id] ?? []).map { try stageMedia($0, into: mediaRoot, counts: &mediaCounts) }
+            let history = info.fields["editHistory"] as? [[String: Any]] ?? []
+            let revisions = history.enumerated().compactMap { index, revision -> MessageRevision? in
+                guard let rawTimestamp = revision["timestamp"] as? NSNumber,
+                      rawTimestamp.int64Value > 0 else { return nil }
+                let count = revisionAttachmentCounts[message.id + ":" + String(index)] ?? 0
+                return MessageRevision(timestamp: rawTimestamp.uint64Value,
+                                       text: revision["body"] as? String ?? "",
+                                       attachmentCount: count)
+            }
+            let messageReactions = (reactions[message.id] ?? []).compactMap { reaction -> MessageReaction? in
+                guard let emoji = reaction.emoji, !emoji.isEmpty else { return nil }
+                let reactionAuthor = reaction.fromId.flatMap { conversations[$0]?.title } ?? "Unknown participant"
+                let reactionTime = reaction.timestamp.flatMap { $0 > 0 ? UInt64($0) : nil }
+                return MessageReaction(emoji: emoji, author: reactionAuthor, timestamp: reactionTime)
+            }
             let previews = info.fields["preview"] as? [[String: Any]] ?? []
             let threadID = namespace + ":" + thread.identity
             return Entry(id: threadID + ":" + sender + ":" + String(message.sent_at) + ":desktop-" + message.id,
@@ -160,7 +191,9 @@ extension SignalDesktop {
                          outgoing: outgoing, text: call?.record.type ?? message.body ?? "",
                          quote: (info.fields["quote"] as? [String: Any])?["text"] as? String ?? "",
                          links: previews.compactMap { $0["url"] as? String }, attachments: media, snapshot: time,
-                         readReceipts: ReadReceipt.merge(receipts.isEmpty ? nil : receipts, nil), call: call?.record)
+                         readReceipts: ReadReceipt.merge(receipts.isEmpty ? nil : receipts, nil), call: call?.record,
+                         revisions: revisions.isEmpty ? nil : revisions,
+                         reactions: messageReactions.isEmpty ? nil : messageReactions)
         }
         for call in rows.calls where !linkedCalls.contains(call.callId) {
             let thread = conversations[call.peerId] ?? rows.conversations.first {
@@ -250,7 +283,8 @@ extension SignalDesktop {
             conversations: query("SELECT id,name,profileFullName,profileName,serviceId,groupId,e164,json_object('masterKey', json_extract(json, '$.masterKey')) AS json FROM conversations ORDER BY id"),
             messages: query("SELECT id,conversationId,type,body,sourceServiceId,source,json_object('sendStateByConversationId',json_extract(json,'$.sendStateByConversationId'),'preview',json_extract(json,'$.preview'),'quote',json_extract(json,'$.quote')) AS json,callId,sent_at FROM messages WHERE (type IN ('incoming','outgoing') OR callId IS NOT NULL) AND sent_at > 0 AND conversationId IS NOT NULL AND id IS NOT NULL AND isViewOnce IS NOT 1 AND isErased IS NOT 1 AND (expires_at IS NULL OR expires_at = 0 OR expires_at > unixepoch() * 1000) ORDER BY id"),
             calls: query('SELECT callId,peerId,mode,type,direction,status,timestamp,endedTimestamp FROM callsHistory ORDER BY callId'),
-            attachments: query("SELECT messageId,path,localKey,plaintextHash,contentType,fileName,caption,size FROM message_attachments WHERE editHistoryIndex = -1 AND isViewOnce IS NOT 1 ORDER BY messageId,orderInMessage")
+            attachments: query("SELECT messageId,path,localKey,plaintextHash,contentType,fileName,caption,size,editHistoryIndex FROM message_attachments WHERE isViewOnce IS NOT 1 ORDER BY messageId,editHistoryIndex,orderInMessage"),
+            reactions: query("SELECT emoji,fromId,messageId,timestamp FROM reactions WHERE messageId IS NOT NULL AND emoji IS NOT NULL ORDER BY messageId,timestamp")
           }));
         } finally { addon.databaseClose(db); }
         """#
