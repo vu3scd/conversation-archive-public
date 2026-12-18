@@ -60,6 +60,28 @@ enum ProtoRegressionTests {
             }
         }
 
+        check("decode repeated nested ChatItem revision records") {
+            let item = try Proto(Data([0x32, 0x02, 0x18, 0x07,
+                                       0x32, 0x02, 0x18, 0x08]))
+            let revisions = try item.children(6)
+            guard revisions.count == 2,
+                  revisions[0].numbers[3] == 7,
+                  revisions[1].numbers[3] == 8 else {
+                throw TestFailure.assertion
+            }
+        }
+
+        check("decode repeated nested StandardMessage reaction records") {
+            let standard = try Proto(Data([0x32, 0x07, 0x0a, 0x01, 0x2b, 0x10, 0x02, 0x18, 0x09]))
+            let reactions = try standard.children(6)
+            guard reactions.count == 1,
+                  reactions[0].string(1) == "+",
+                  reactions[0].numbers[2] == 2,
+                  reactions[0].numbers[3] == 9 else {
+                throw TestFailure.assertion
+            }
+        }
+
         check("skip valid fixed-width fields") {
             let message = try Proto(Data([0x09, 1, 2, 3, 4, 5, 6, 7, 8,
                                           0x15, 9, 10, 11, 12,
