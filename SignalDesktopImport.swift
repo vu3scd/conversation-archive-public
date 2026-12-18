@@ -132,9 +132,10 @@ extension SignalDesktop {
         let conversations = Dictionary(uniqueKeysWithValues: rows.conversations.map { ($0.id, $0) })
         let calls = Dictionary(uniqueKeysWithValues: rows.calls.map { ($0.callId, $0) })
         let attachments = Dictionary(grouping: rows.attachments.filter { $0.editHistoryIndex == -1 }, by: \.messageId)
-        let revisionAttachmentCounts = Dictionary(grouping: rows.attachments.filter { $0.editHistoryIndex >= 0 }) {
-            $0.messageId + ":" + String($0.editHistoryIndex)
-        }.mapValues(\.count)
+        let revisionAttachmentCounts = Dictionary(grouping: rows.attachments.filter { $0.editHistoryIndex >= 0 },
+                                                           by: \.messageId).mapValues { mediaRows in
+            Dictionary(grouping: mediaRows, by: \.editHistoryIndex).mapValues(\.count)
+        }
         let reactions = Dictionary(grouping: rows.reactions.filter {
             guard let messageId = $0.messageId, !messageId.isEmpty,
                   let emoji = $0.emoji, !emoji.isEmpty else { return false }
@@ -183,7 +184,7 @@ extension SignalDesktop {
             let media = try (attachments[message.id] ?? []).map { try stageMedia($0, into: mediaRoot, counts: &mediaCounts) }
             let history = info.fields["editHistory"] as? [[String: Any]] ?? []
             let historyAttachmentCounts = Dictionary(uniqueKeysWithValues: history.indices.map { index in
-                (index, revisionAttachmentCounts[message.id + ":" + String(index)] ?? 0)
+                (index, revisionAttachmentCounts[message.id]?[index] ?? 0)
             })
             let revisions = DesktopImportMetadata.revisions(from: history, attachmentCounts: historyAttachmentCounts)
                 .map { MessageRevision(timestamp: $0.timestamp, text: $0.text, attachmentCount: $0.attachmentCount) }
