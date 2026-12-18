@@ -14,7 +14,7 @@ The safe next step is a format-specific compatibility test harness and validatio
 
 ### Conversation Archive — https://github.com/vu3scd/conversation-archive-public
 
-Reviewed README.md, docs/DEVELOPMENT.md, docs/TROUBLESHOOTING.md and Archive.swift.
+Reviewed README.md, docs/DEVELOPMENT.md, docs/TROUBLESHOOTING.md, Archive.swift, Proto.swift and Reader.swift.
 
 The README describes two distinct import paths: direct import from a local Signal Desktop database (documented schema 1890, Keychain authorization and installed SQLCipher module), and import from a supported version 1 Signal Desktop backup snapshot using its recovery key and shared files directory. The development guide identifies Archive.swift as the backup decoder, attachment verifier and archive data-model implementation.
 
@@ -88,11 +88,19 @@ The newer Backups.proto / shared Signal-Message-Backup-Tests model must be treat
 - Keep direct database import, v1 local snapshot reading and any future v2 message-backup reader logically separate.
 
 ### P0 — Build a fixture-based regression suite
-Added a standalone Swift regression runner at Tests/ProtoRegressionTests.swift, invoked with bash ./test.sh. It currently covers 14 parser and bounded-file cases: valid varints/length-delimited/fixed-width fields, repeated fields, zero and out-of-range field numbers, truncated and overflowing varints, truncated length-delimited/fixed-width fields, unsupported wire types, exact file-size boundary, oversized files and negative limits. These tests compile Proto.swift directly, so they exercise the same parser and bounded-file helper used by the app.
+Added a standalone Swift regression runner at Tests/ProtoRegressionTests.swift, invoked with bash ./test.sh. It now contains 16 parser and bounded-file cases: valid varints/length-delimited/fixed-width fields, repeated fields, nested ChatItem revision records, nested StandardMessage reaction records, zero and out-of-range field numbers, truncated and overflowing varints, truncated length-delimited/fixed-width fields, unsupported wire types, exact file-size boundary, oversized files and negative limits. These tests compile Proto.swift directly, so they exercise the same parser and bounded-file helper used by the app. The earlier 14-case run passed; the two newly added nested-record cases still require a fresh successful CI run.
 
 Further planned fixture coverage: valid minimal metadata and backup-info records; invalid metadata/backup-info versions; invalid IV, encrypted backup ID and envelope lengths; MAC/authentication failure and wrong recovery key; truncated gzip streams and decompression limits; unknown frame items and protobuf fields; out-of-order/missing recipient or chat references; missing/corrupt attachments; duplicate messages and repeated imports.
 
 Use Signal's unencrypted v2 .binproto fixtures only in a separate v2 research/test target after implementing a v2 decoder. They are not fixtures for the existing v1 local-snapshot parser.
+
+### P1 — Preserve message revisions and reactions
+
+The current reader now extracts `ChatItem.revisions` (field 6) and `StandardMessage.reactions` (field 6) from the v1 local backup payload. Revisions are retained as timestamped text/attachment-count snapshots, ordered as supplied by Signal; reactions retain emoji, resolved author display name and timestamp. The Reader UI exposes both in expandable sections beneath the message. The parser tests now include synthetic nested protobuf records for both fields. This does not yet import edit-history rows from the direct Signal Desktop database path; that SQL query still needs a separate schema-aware review.
+
+### P1 — Deleted messages, stickers and voice/media
+
+The existing backup reader already maps remote-deleted and admin-deleted message records to explicit timeline labels, and it has basic sticker/view-once/story attachment pointer handling. Do not replace a deletion tombstone with guessed content. Preserve the current merge safeguard that avoids overwriting previously archived content with a later deletion marker. Sticker pack metadata/rendering and voice-message presentation are not yet first-class archive features; media should remain exportable as verified attachments even when the UI cannot render its semantic type.
 
 ### P1 — Improve validation reporting
 - Fatal format errors: malformed framing, invalid lengths and impossible structures.
@@ -123,7 +131,9 @@ This review records observations and design lessons; it does not copy Signal sou
 - https://github.com/signalapp/Signal-Desktop/blob/main/ts/services/backups/encoding.node.ts
 - https://github.com/signalapp/Signal-Desktop/blob/main/ts/services/backups/errors.std.ts
 - https://github.com/signalapp/Signal-Desktop/blob/main/ts/services/backups/util/localBackup.node.ts
-- https://github.com/signalapp/Signal-Desktop/blob/main/protos/Backups.proto
+- https://github.com/signalapp/Signal-Desktop/blob/main/protos/Backups.proto (ChatItem.revisions, StandardMessage.reactions, remoteDeletedMessage, stickerMessage and adminDeletedMessage definitions)
+- https://github.com/signalapp/Signal-Desktop/blob/main/ts/services/backups/export.preload.ts
+- https://github.com/signalapp/Signal-Desktop/blob/main/ts/services/backups/import.preload.ts
 - https://github.com/signalapp/Signal-Desktop/blob/main/protos/LocalBackup.proto
 - https://github.com/signalapp/Signal-Message-Backup-Tests
 - https://github.com/signalapp/Signal-Message-Backup-Tests/blob/main/src/main/proto/Backup.proto
@@ -132,4 +142,4 @@ This review records observations and design lessons; it does not copy Signal sou
 
 ## Review outcome
 
-A narrowly scoped hardening change is included in Proto.swift: protobuf field numbers are validated before conversion to Int, and metadata, main-envelope and attachment file sizes are checked before loading. The parser and bounded-file regression suite passed 14/14 cases with Swift 6.2.1 on Linux. This is not a substitute for streaming I/O and does not eliminate file-replacement races between the size check and read. The universal macOS app build and real v1 backup integration tests have not yet been run. Before merging, run the macOS CI build and controlled v1 backup fixtures, including oversized files and malformed protobuf tags. No cryptographic derivation or backup-format support was intentionally changed.
+A narrowly scoped hardening change is included in Proto.swift: protobuf field numbers are validated before conversion to Int, and metadata, main-envelope and attachment file sizes are checked before loading. The production reader now preserves v1 message revisions and reactions in the archive model and displays them in the Reader UI. Deleted-message markers, stickers and view-once attachments were reviewed; existing tombstone and attachment handling is retained, with richer sticker/voice presentation still outstanding. The earlier 14-case parser suite passed with Swift 6.2.1 on Linux; two additional nested revision/reaction parser cases have since been added but have not yet been confirmed by a successful CI run. GitHub Actions runs observed for this branch have been cancelled, and the universal macOS build and real v1 backup integration tests have not yet been run. Before merging, obtain a successful macOS CI run and test controlled v1 backups containing edits, reactions, deletion markers, stickers and voice messages. No cryptographic derivation or new backup-format support was added.
