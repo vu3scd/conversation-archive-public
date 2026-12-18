@@ -31,6 +31,12 @@ Run `bash ./test.sh` to execute the standalone protobuf and bounded-file regress
 | Import from a Signal Backup | A supported version 1 Signal Desktop backup snapshot and its Signal recovery key. Keep the shared `files` folder alongside the dated snapshot folders to make its attachments available. |
 | Sign in with Touch ID | v0.6.0 or later, a compatible Mac, enrolled Touch ID, and Touch ID enabled in the application. |
 
+## Import safety and recovery backups
+
+Before every import, Conversation Archive now creates a separate recovery snapshot containing the encrypted `archive.db` and the archive's `Media` folder. Snapshots are stored under `ImportBackups/` inside the selected archive folder. If an import or its final database save fails, the app attempts to restore the pre-import database and media automatically. If the recovery snapshot cannot be created, the import is cancelled before archive data is changed.
+
+These snapshots are retained after successful imports as well as failed imports. They can consume significant disk space, especially for archives with many attachments. Do not delete them until you have a separate verified backup. The recovery snapshots contain encrypted archive data and should still be treated as sensitive.
+
 ## Work in progress (not yet included in a published release)
 
 The current research branch is evaluating additional Signal compatibility improvements. These changes are not part of the latest published app build and should not be treated as released functionality.
