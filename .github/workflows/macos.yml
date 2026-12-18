@@ -1,0 +1,17 @@
+name: macOS build and parser regression tests
+
+on:
+  push:
+    branches: [main, "research/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  parser-regression:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run protobuf and bounded-file regression tests
+        run: ./test.sh
+      - name: Build universal macOS application
+        run: ./build.sh "$RUNNER_TEMP/conversation-archive-build"
