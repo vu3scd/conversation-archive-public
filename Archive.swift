@@ -299,9 +299,9 @@ struct MessageRevision: Codable, Identifiable {
 struct MessageReaction: Codable, Identifiable {
     let emoji: String
     let author: String
-    let timestamp: UInt64
-    var id: String { "\(emoji):\(author):\(timestamp)" }
-    var date: Date { Date(timeIntervalSince1970: Double(timestamp) / 1000) }
+    let timestamp: UInt64?
+    var id: String { "\(emoji):\(author):\(timestamp ?? 0)" }
+    var date: Date? { timestamp.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
 }
 
 struct Entry: Codable, Identifiable {
@@ -464,7 +464,7 @@ enum SignalBackup {
                 guard !emoji.isEmpty, let authorID = reaction.numbers[2],
                       let reactionAuthor = recipients[authorID] else { return nil }
                 return MessageReaction(emoji: emoji, author: reactionAuthor.1,
-                                       timestamp: reaction.numbers[3] ?? 0)
+                                       timestamp: reaction.numbers[3])
             }
             let call = try Self.callRecord(in: item.child(15), fallback: timestamp, recipients: recipients)
             let receipts = try item.child(9).children(1).compactMap { status -> ReadReceipt? in
