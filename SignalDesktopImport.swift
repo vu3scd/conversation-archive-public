@@ -141,6 +141,8 @@ extension SignalDesktop {
             return true
         }, by: { $0.messageId ?? "" })
         let names = Dictionary(rows.conversations.map { ($0.identity, $0.title) }, uniquingKeysWith: { first, _ in first })
+        let conversationNames = Dictionary(conversations.map { ($0.key, $0.value.title) },
+                                            uniquingKeysWith: { first, _ in first })
         var importCounts: [String: Int] = [
             "Messages returned by Signal": rows.messages.count,
             "Reactions returned by Signal": rows.reactions.count,
@@ -185,8 +187,6 @@ extension SignalDesktop {
             })
             let revisions = DesktopImportMetadata.revisions(from: history, attachmentCounts: historyAttachmentCounts)
                 .map { MessageRevision(timestamp: $0.timestamp, text: $0.text, attachmentCount: $0.attachmentCount) }
-            let conversationNames = Dictionary(conversations.map { ($0.key, $0.value.title) },
-                                               uniquingKeysWith: { first, _ in first })
             let messageReactions = DesktopImportMetadata.reactions(from: reactions[message.id] ?? [],
                                                                    conversationNames: conversationNames)
                 .map { MessageReaction(emoji: $0.emoji, author: $0.author, timestamp: $0.timestamp) }
@@ -207,7 +207,9 @@ extension SignalDesktop {
         importCounts["Message reactions imported"] = reactionCount
         importCounts["Messages imported"] = entries.count
 
+        var standaloneCallsImported = 0
         for call in rows.calls where !linkedCalls.contains(call.callId) {
+            standaloneCallsImported += 1
             let thread = conversations[call.peerId] ?? rows.conversations.first {
                 $0.serviceId == call.peerId || $0.groupId == call.peerId
             }
@@ -218,7 +220,7 @@ extension SignalDesktop {
                                  timestamp: call.timestamp, outgoing: outgoing, text: call.record.type,
                                  quote: "", links: [], attachments: [], snapshot: time, call: call.record))
         }
-        importCounts["Standalone call records imported"] = entries.filter { $0.call != nil }.count
+        importCounts["Standalone call records imported"] = standaloneCallsImported
         return ArchiveImport(entries: entries, fingerprint: "desktop:" + fingerprint, mediaRoot: mediaRoot,
                              desktopMediaCounts: mediaCounts, desktopImportCounts: importCounts)
     }
