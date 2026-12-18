@@ -149,9 +149,10 @@ struct Attachment: Codable, Identifiable {
     let hash: Data
     let size: Int
     let caption: String
+    let mediaKind: String?
     var id: String { key.count == 64 && hash.count == 32 ? (hash + key).sha.hex : name + type + caption }
     var encryptedName: String? { key.count == 64 && hash.count == 32 ? id : nil }
-    init(_ pointer: Proto) throws {
+    init(_ pointer: Proto, mediaKind: String? = nil) throws {
         let locator = try pointer.child(13)
         name = pointer.string(7).isEmpty ? "Attachment" : pointer.string(7)
         type = pointer.string(4)
@@ -159,6 +160,7 @@ struct Attachment: Codable, Identifiable {
         key = locator.data(9)
         hash = locator.data(10)
         size = Int(locator.numbers[3] ?? 0)
+        self.mediaKind = mediaKind
     }
     init(name: String, type: String, key: Data, hash: Data, size: Int, caption: String) {
         self.name = name
@@ -167,6 +169,7 @@ struct Attachment: Codable, Identifiable {
         self.hash = hash
         self.size = size
         self.caption = caption
+        self.mediaKind = nil
     }
 
     func verify(at root: URL) throws {
@@ -408,14 +411,26 @@ enum SignalBackup {
             let sticker = try item.child(13).child(1)
             let story = try item.child(19)
             let storyReply = try story.child(1)
-            var attachments = try standard.children(3).map { try Attachment($0.child(1)) }
+            var attachments = try standard.children(3).map { messageAttachment -> Attachment in
+                let flag = messageAttachment.numbers[2]
+                let kind: String?
+                switch flag {
+                case 1: kind = "Voice message"
+                case 2: kind = "Borderless media"
+                case 3: kind = "GIF"
+                default: kind = nil
+                }
+                return try Attachment(messageAttachment.child(1), mediaKind: kind)
+            }
             attachments += try previews.filter { $0.blobs[3] != nil }.map { try Attachment($0.child(3)) }
-            if sticker.blobs[5] != nil { attachments.append(try Attachment(sticker.child(5))) }
+            if sticker.blobs[5] != nil { attachments.append(try Attachment(sticker.child(5), mediaKind: "Sticker")) }
             if standard.blobs[5] != nil { attachments.append(try Attachment(standard.child(5))) }
             if storyReply.blobs[2] != nil { attachments.append(try Attachment(storyReply.child(2))) }
             if item.blobs[18] != nil {
                 let viewOnce = try item.child(18)
-                if viewOnce.blobs[1] != nil { attachments.append(try Attachment(viewOnce.child(1).child(1))) }
+                if viewOnce.blobs[1] != nil {
+                    attachments.append(try Attachment(viewOnce.child(1).child(1), mediaKind: "View-once"))
+                }
             }
             var body = try standard.child(2).string(1)
             if body.isEmpty && item.blobs[11] == nil {
@@ -438,7 +453,12 @@ enum SignalBackup {
                 return MessageRevision(timestamp: revisionTime, text: revisionText,
                                        attachmentCount: revisionAttachmentCount)
             }
-            let reactions = try standard.children(6).compactMap { reaction -> MessageReaction? in
+            var reactionRecords = try standard.children(6)
+            reactionRecords += try item.child(12).children(2)
+            reactionRecords += try item.child(13).children(2)
+            reactionRecords += try item.child(18).children(2)
+            reactionRecords += try item.child(19).children(3)
+            let reactions = reactionRecords.compactMap { reaction -> MessageReaction? in
                 let emoji = reaction.string(1)
                 guard !emoji.isEmpty, let authorID = reaction.numbers[2],
                       let reactionAuthor = recipients[authorID] else { return nil }
