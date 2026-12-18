@@ -485,6 +485,36 @@ struct Reader: View {
                     Text(message.quote).lineLimit(4).font(.callout).foregroundStyle(.secondary)
                 }
                 if !message.text.isEmpty { Text(verbatim: message.text).textSelection(.enabled) }
+                if let revisions = message.revisions, !revisions.isEmpty {
+                    DisclosureGroup("Edit history (\(revisions.count))") {
+                        ForEach(revisions) { revision in
+                            VStack(alignment: .leading, spacing: 3) {
+                                if !revision.text.isEmpty {
+                                    Text(verbatim: revision.text).textSelection(.enabled)
+                                } else if revision.attachmentCount > 0 {
+                                    Text("\(revision.attachmentCount) attachment(s) in this revision")
+                                } else {
+                                    Text("Content unavailable in this revision")
+                                }
+                                Text(revision.date.formatted(date: .abbreviated, time: .shortened))
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }.padding(.vertical, 3)
+                        }
+                    }.font(.caption)
+                }
+                if let reactions = message.reactions, !reactions.isEmpty {
+                    DisclosureGroup("Reactions (\(reactions.count))") {
+                        ForEach(reactions) { reaction in
+                            HStack {
+                                Text(reaction.emoji).font(.title3)
+                                Text(reaction.author)
+                                Spacer()
+                                Text(reaction.date.formatted(date: .abbreviated, time: .shortened))
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
+                        }
+                    }.font(.caption)
+                }
                 ForEach(Array(Set(message.links + webLinks(message.text))).sorted(), id: \.self) { value in
                     if let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
                         Link(value, destination: url).lineLimit(2)
