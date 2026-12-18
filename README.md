@@ -12,7 +12,7 @@ Visit [GitHub Releases](https://github.com/vu3scd/conversation-archive-public/re
 
 ## Build from source
 
-Run `./build.sh` on a Mac with the macOS command-line tools. Open the app from
+Run `bash ./test.sh` to execute the standalone protobuf and bounded-file regression tests. Run `./build.sh` on a Mac with the macOS command-line tools to build the universal app. Open the app from
 `build/` or move it to Applications. The build script signs the app locally.
 
 ## Screenshots
