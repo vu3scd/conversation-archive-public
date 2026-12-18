@@ -1,6 +1,6 @@
 # Signal implementation research: backup compatibility review
 
-**Status:** Research findings; no production parser or cryptographic code changed.
+**Status:** Research findings plus a narrowly scoped parser/file-size hardening change; no cryptographic derivation or backup-format behaviour intentionally changed.
 **Reviewed:** 18 December 2026
 **Project:** Conversation Archive (independent macOS application)
 
@@ -130,4 +130,4 @@ This review records observations and design lessons; it does not copy Signal sou
 
 ## Review outcome
 
-No production code has been changed by this research commit. The deliverable is a source-backed compatibility review and test plan. The next implementation change should be selected after running the current v1 parser against controlled fixtures and confirming format semantics. This avoids breaking existing archives or weakening cryptographic checks while adding support for a different backup generation.
+A narrowly scoped hardening change is included in Archive.swift: protobuf field numbers are validated before conversion to Int, and metadata, main-envelope and attachment file sizes are checked before loading. This is not a substitute for streaming I/O and does not eliminate file-replacement races between the size check and read. The application has not been built or exercised against real/synthetic backup fixtures in this review environment. Before merging, run the universal macOS build and regression tests against controlled v1 fixtures, including oversized files and malformed protobuf tags. No cryptographic derivation or backup-format support was intentionally changed.
