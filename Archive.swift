@@ -285,6 +285,22 @@ struct CallRecord: Codable {
     }
 }
 
+struct MessageRevision: Codable, Identifiable {
+    let timestamp: UInt64
+    let text: String
+    let attachmentCount: Int
+    var id: String { "\(timestamp):\(text):\(attachmentCount)" }
+    var date: Date { Date(timeIntervalSince1970: Double(timestamp) / 1000) }
+}
+
+struct MessageReaction: Codable, Identifiable {
+    let emoji: String
+    let author: String
+    let timestamp: UInt64
+    var id: String { "\(emoji):\(author):\(timestamp)" }
+    var date: Date { Date(timeIntervalSince1970: Double(timestamp) / 1000) }
+}
+
 struct Entry: Codable, Identifiable {
     var id: String
     var conversation: String
@@ -299,6 +315,8 @@ struct Entry: Codable, Identifiable {
     let snapshot: UInt64
     var readReceipts: [ReadReceipt]?
     var call: CallRecord?
+    var revisions: [MessageRevision]? = nil
+    var reactions: [MessageReaction]? = nil
     var date: Date { Date(timeIntervalSince1970: Double(timestamp) / 1000) }
 }
 
@@ -412,6 +430,21 @@ enum SignalBackup {
                         ?? "Unsupported message"
                 }
             }
+            let revisions = try item.children(6).compactMap { revision -> MessageRevision? in
+                guard let revisionTime = revision.numbers[3] else { return nil }
+                let revisionStandard = try revision.child(11)
+                let revisionText = try revisionStandard.child(2).string(1)
+                let revisionAttachmentCount = try revisionStandard.children(3).count
+                return MessageRevision(timestamp: revisionTime, text: revisionText,
+                                       attachmentCount: revisionAttachmentCount)
+            }
+            let reactions = try standard.children(6).compactMap { reaction -> MessageReaction? in
+                let emoji = reaction.string(1)
+                guard !emoji.isEmpty, let authorID = reaction.numbers[2],
+                      let reactionAuthor = recipients[authorID] else { return nil }
+                return MessageReaction(emoji: emoji, author: reactionAuthor.1,
+                                       timestamp: reaction.numbers[3] ?? 0)
+            }
             let call = try Self.callRecord(in: item.child(15), fallback: timestamp, recipients: recipients)
             let receipts = try item.child(9).children(1).compactMap { status -> ReadReceipt? in
                 guard let id = status.numbers[1], let recipient = recipients[id], recipient.0 != "self" else { return nil }
@@ -426,7 +459,9 @@ enum SignalBackup {
                 name: thread.1, author: author.1, timestamp: timestamp, outgoing: item.blobs[9] != nil,
                 text: call?.type ?? body, quote: try standard.child(1).child(3).string(1),
                 links: previews.map { $0.string(1) }, attachments: attachments, snapshot: snapshotTime,
-                readReceipts: receipts.isEmpty ? nil : ReadReceipt.merge(receipts, nil), call: call))
+                readReceipts: receipts.isEmpty ? nil : ReadReceipt.merge(receipts, nil), call: call,
+                revisions: revisions.isEmpty ? nil : revisions,
+                reactions: reactions.isEmpty ? nil : reactions))
         }
         return ArchiveImport(entries: result, fingerprint: fingerprint, mediaRoot: mediaRoot)
     }
