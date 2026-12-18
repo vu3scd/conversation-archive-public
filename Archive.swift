@@ -16,6 +16,21 @@ enum ArchiveError: LocalizedError {
     }
 }
 
+// Check the on-disk size before asking Foundation to map or load a file.
+// Keep the post-read check as a second guard in case the file changes meanwhile.
+func readBoundedFile(_ url: URL, maximumBytes: Int, options: Data.ReadingOptions = []) throws -> Data {
+    let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+    guard let size = attributes[.size] as? NSNumber, size.int64Value >= 0 else {
+        throw ArchiveError.format
+    }
+    guard UInt64(size.int64Value) <= UInt64(maximumBytes) else {
+        throw ArchiveError.large
+    }
+    let data = try Data(contentsOf: url, options: options)
+    guard data.count <= maximumBytes else { throw ArchiveError.large }
+    return data
+}
+
 struct Proto {
     var numbers: [Int: UInt64] = [:]
     var blobs: [Int: [Data]] = [:]
@@ -23,8 +38,13 @@ struct Proto {
         var cursor = bytes.startIndex
         while cursor < bytes.endIndex {
             let tag = try Self.varint(bytes, &cursor)
-            let field = Int(tag >> 3)
-            guard field > 0 else { throw ArchiveError.format }
+            let rawField = tag >> 3
+            // Protobuf field numbers are limited to 2^29 - 1. Validate before
+            // converting to Int so malformed input cannot trigger an overflow trap.
+            guard rawField > 0, rawField <= 536_870_911 else {
+                throw ArchiveError.format
+            }
+            let field = Int(rawField)
             switch tag & 7 {
             case 0: numbers[field] = try Self.varint(bytes, &cursor)
             case 1: _ = try Self.take(bytes, &cursor, 8)
@@ -291,8 +311,8 @@ struct Attachment: Codable, Identifiable {
         guard let encryptedName else { throw ArchiveError.missing }
         let url = root.appendingPathComponent(encryptedName)
         guard FileManager.default.fileExists(atPath: url.path) else { throw ArchiveError.missing }
-        let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
-        guard bytes.count <= 512 * 1024 * 1024 else { throw ArchiveError.large }
+        let bytes = try readBoundedFile(url, maximumBytes: 512 * 1024 * 1024,
+                                        options: .mappedIfSafe)
         let plain = try openEnvelope(bytes, mac: Data(key.suffix(32)), key: Data(key.prefix(32)))
         guard size <= plain.count else { throw ArchiveError.format }
         let result = Data(plain.prefix(size))
@@ -382,7 +402,8 @@ enum SignalBackup {
             throw ArchiveError.key
         }
         let backupKey = derive(Data(canonical.utf8), Data("20240801_SIGNAL_BACKUP_KEY".utf8), 32)
-        let metadata = try Proto(Data(contentsOf: folder.appendingPathComponent("metadata")))
+        let metadataURL = folder.appendingPathComponent("metadata")
+        let metadata = try Proto(readBoundedFile(metadataURL, maximumBytes: 1024 * 1024))
         let encrypted = try metadata.child(2)
         guard metadata.numbers[1] == 1, encrypted.data(1).count == 12, encrypted.data(2).count == 16 else {
             throw ArchiveError.format
@@ -391,8 +412,9 @@ enum SignalBackup {
         let backupID = try aes(encrypted.data(2), key: metadataKey,
                                iv: encrypted.data(1) + Data(repeating: 0, count: 4), ctr: true)
         let keys = derive(backupKey, Data("20241007_SIGNAL_BACKUP_ENCRYPT_MESSAGE_BACKUP:".utf8) + backupID, 64)
-        let envelope = try Data(contentsOf: folder.appendingPathComponent("main"), options: .mappedIfSafe)
-        guard envelope.count < 256 * 1024 * 1024 else { throw ArchiveError.large }
+        let envelopeURL = folder.appendingPathComponent("main")
+        let envelope = try readBoundedFile(envelopeURL, maximumBytes: 256 * 1024 * 1024 - 1,
+                                           options: .mappedIfSafe)
         let fingerprint = envelope.sha.hex
         let data = try inflateArchive(openEnvelope(envelope, mac: Data(keys.prefix(32)), key: Data(keys.suffix(32))))
         let mediaRoot = folder.deletingLastPathComponent().appendingPathComponent("files")
