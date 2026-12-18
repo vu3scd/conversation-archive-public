@@ -522,8 +522,13 @@ struct Reader: View {
                 }
                 ForEach(Array(message.attachments.enumerated()), id: \.offset) { _, attachment in
                     Button { preview = attachment } label: {
-                        Label(attachment.name, systemImage: attachment.type.hasPrefix("image/") ? "photo" : "paperclip")
+                        let symbol = attachment.mediaKind == "Voice message" || attachment.type.hasPrefix("audio/")
+                            ? "waveform" : (attachment.type.hasPrefix("image/") ? "photo" : "paperclip")
+                        Label(attachment.mediaKind ?? attachment.name, systemImage: symbol)
                     }.buttonStyle(.bordered).help("Preview this attachment or save a copy.")
+                    if let kind = attachment.mediaKind, kind != attachment.name {
+                        Text(attachment.name).font(.caption)
+                    }
                     if !attachment.caption.isEmpty { Text(attachment.caption).font(.caption) }
                 }
                 Text(message.date.formatted(date: .abbreviated, time: .shortened))
