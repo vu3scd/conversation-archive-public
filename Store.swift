@@ -17,6 +17,7 @@ struct VerificationReceipt: Codable {
     var uncertainMatches: Int?
     var matchReasons: [String: Int]?
     var desktopMediaCounts: [String: Int]?
+    var desktopImportCounts: [String: Int]?
     var previousAttachmentIssues: Int?
     var newAttachmentIssues: Int?
     var resolvedAttachmentIssues: Int?
@@ -166,11 +167,15 @@ struct Store {
             var count = 0
             var matchReasons: [String: Int] = [:]
             var desktopMediaCounts: [String: Int]?
+            var desktopImportCounts: [String: Int]?
             var repairedReferences = 0
             var aliases = archive.sourceAliases ?? [:]
             for batch in imports {
                 if let mediaCounts = batch.desktopMediaCounts {
                     desktopMediaCounts = (desktopMediaCounts ?? [:]).merging(mediaCounts, uniquingKeysWith: +)
+                }
+                if let importCounts = batch.desktopImportCounts {
+                    desktopImportCounts = (desktopImportCounts ?? [:]).merging(importCounts, uniquingKeysWith: +)
                 }
                 let byIdentity = Dictionary(grouping: archive.messages.values, by: \.crossSourceIdentity)
                 var matches: [String: String] = [:]
@@ -295,6 +300,7 @@ struct Store {
             archive.receipt?.uncertainMatches = matchReasons.values.reduce(0, +)
             archive.receipt?.matchReasons = matchReasons
             archive.receipt?.desktopMediaCounts = desktopMediaCounts
+            archive.receipt?.desktopImportCounts = desktopImportCounts
             if desktopMediaCounts != nil { archive.receipt?.repairedAttachmentReferences = repairedReferences }
             if let previousIssueIDs, let current = archive.receipt {
                 let currentIDs = Set(current.issues.map(\.id))
