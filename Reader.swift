@@ -509,8 +509,10 @@ struct Reader: View {
                                 Text(reaction.emoji).font(.title3)
                                 Text(reaction.author)
                                 Spacer()
-                                Text(reaction.date.formatted(date: .abbreviated, time: .shortened))
-                                    .font(.caption2).foregroundStyle(.secondary)
+                                if let date = reaction.date {
+                                    Text(date.formatted(date: .abbreviated, time: .shortened))
+                                        .font(.caption2).foregroundStyle(.secondary)
+                                }
                             }
                         }
                     }.font(.caption)
