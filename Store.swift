@@ -159,161 +159,162 @@ struct Store {
         try withLock {
             let recoveryBackup = try createImportRecoveryBackup()
             do {
-            var archive = try decode(Data(contentsOf: database), salt: salt, key: key)
-            try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true,
-                                                    attributes: [.posixPermissions: 0o700])
-            let before = archive.messages.count
-            let previousIssueIDs = archive.receipt.map { Set($0.issues.map(\.id)) }
-            let knownIssues = Set(archive.receipt?.issues.compactMap(\.encryptedName) ?? [])
-            var copiedMedia = Set<String>()
-            var encountered = Set<String>()
-            var alreadyArchived = 0
-            var count = 0
-            var matchReasons: [String: Int] = [:]
-            var desktopMediaCounts: [String: Int]?
-            var desktopImportCounts: [String: Int]?
-            var repairedReferences = 0
-            var aliases = archive.sourceAliases ?? [:]
-            for batch in imports {
-                if let mediaCounts = batch.desktopMediaCounts {
-                    desktopMediaCounts = (desktopMediaCounts ?? [:]).merging(mediaCounts, uniquingKeysWith: +)
-                }
-                if let importCounts = batch.desktopImportCounts {
-                    desktopImportCounts = (desktopImportCounts ?? [:]).merging(importCounts, uniquingKeysWith: +)
-                }
-                let byIdentity = Dictionary(grouping: archive.messages.values, by: \.crossSourceIdentity)
-                var matches: [String: String] = [:]
-                var conversations: [String: Set<String>] = [:]
-                var unresolved: [String: String] = [:]
-                for entry in batch.entries {
-                    if let id = aliases[entry.id], let old = archive.messages[id] {
-                        matches[entry.id] = id
-                        conversations[entry.conversation, default: []].insert(old.conversation)
-                    } else if archive.messages[entry.id] == nil, let identity = entry.crossSourceIdentity {
-                        let candidates = (byIdentity[identity] ?? []).filter { $0.isDesktopEntry != entry.isDesktopEntry }
-                        let comparisons = candidates.map { ($0, entry.contentDifferences(from: $0)) }
-                        let equal = comparisons.filter { $0.1.isEmpty }.map(\.0)
-                        if equal.count == 1, let old = equal.first {
-                            matches[entry.id] = old.id
+                var archive = try decode(Data(contentsOf: database), salt: salt, key: key)
+                try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true,
+                                                        attributes: [.posixPermissions: 0o700])
+                let before = archive.messages.count
+                let previousIssueIDs = archive.receipt.map { Set($0.issues.map(\.id)) }
+                let knownIssues = Set(archive.receipt?.issues.compactMap(\.encryptedName) ?? [])
+                var copiedMedia = Set<String>()
+                var encountered = Set<String>()
+                var alreadyArchived = 0
+                var count = 0
+                var matchReasons: [String: Int] = [:]
+                var desktopMediaCounts: [String: Int]?
+                var desktopImportCounts: [String: Int]?
+                var repairedReferences = 0
+                var aliases = archive.sourceAliases ?? [:]
+                for batch in imports {
+                    if let mediaCounts = batch.desktopMediaCounts {
+                        desktopMediaCounts = (desktopMediaCounts ?? [:]).merging(mediaCounts, uniquingKeysWith: +)
+                    }
+                    if let importCounts = batch.desktopImportCounts {
+                        desktopImportCounts = (desktopImportCounts ?? [:]).merging(importCounts, uniquingKeysWith: +)
+                    }
+                    let byIdentity = Dictionary(grouping: archive.messages.values, by: \.crossSourceIdentity)
+                    var matches: [String: String] = [:]
+                    var conversations: [String: Set<String>] = [:]
+                    var unresolved: [String: String] = [:]
+                    for entry in batch.entries {
+                        if let id = aliases[entry.id], let old = archive.messages[id] {
+                            matches[entry.id] = id
                             conversations[entry.conversation, default: []].insert(old.conversation)
-                        } else if !candidates.isEmpty {
-                            if equal.isEmpty {
-                                let fields = Set(comparisons.flatMap(\.1)).sorted()
-                                unresolved[entry.id] = "Differs in " + fields.joined(separator: ", ")
-                            } else {
-                                unresolved[entry.id] = "Multiple matching archive records"
+                        } else if archive.messages[entry.id] == nil, let identity = entry.crossSourceIdentity {
+                            let candidates = (byIdentity[identity] ?? []).filter { $0.isDesktopEntry != entry.isDesktopEntry }
+                            let comparisons = candidates.map { ($0, entry.contentDifferences(from: $0)) }
+                            let equal = comparisons.filter { $0.1.isEmpty }.map(\.0)
+                            if equal.count == 1, let old = equal.first {
+                                matches[entry.id] = old.id
+                                conversations[entry.conversation, default: []].insert(old.conversation)
+                            } else if !candidates.isEmpty {
+                                if equal.isEmpty {
+                                    let fields = Set(comparisons.flatMap(\.1)).sorted()
+                                    unresolved[entry.id] = "Differs in " + fields.joined(separator: ", ")
+                                } else {
+                                    unresolved[entry.id] = "Multiple matching archive records"
+                                }
                             }
                         }
                     }
-                }
-                let competingMatches = Dictionary(grouping: matches.keys, by: { matches[$0] ?? "" })
-                for entry in batch.entries {
-                    let proposedID = matches[entry.id]
-                    var reason = unresolved[entry.id]
-                    if (proposedID.flatMap { competingMatches[$0]?.count } ?? 0) > 1 {
-                        reason = "Multiple source records target one archived record"
-                    } else if proposedID == nil && archive.messages[entry.id] == nil
-                              && (conversations[entry.conversation]?.count ?? 0) > 1 {
-                        reason = reason ?? "Conversation has multiple archive destinations"
-                    }
-                    if let reason {
-                        matchReasons[reason, default: 0] += 1
-                        continue
-                    }
-                    let mergedSources = proposedID.flatMap { archive.messages[$0] }
-                        .map { $0.isDesktopEntry != entry.isDesktopEntry } ?? false
-                    var entry = entry
-                    if let proposedID, let old = archive.messages[proposedID] {
-                        aliases[entry.id] = proposedID
-                        entry.id = proposedID
-                        entry.conversation = old.conversation
-                    } else if let conversation = conversations[entry.conversation]?.first {
-                        entry.conversation = conversation
-                    }
-                    if encountered.insert(entry.id).inserted && archive.messages[entry.id] != nil {
-                        alreadyArchived += 1
-                    }
-                    for attachment in entry.attachments {
-                        guard let name = attachment.encryptedName else { continue }
-                        let source = batch.mediaRoot.appendingPathComponent(String(name.prefix(2))).appendingPathComponent(name)
-                        let destination = media.appendingPathComponent(name)
-                        let manager = FileManager.default
-                        guard !copiedMedia.contains(name), manager.fileExists(atPath: source.path) else { continue }
-                        let exists = manager.fileExists(atPath: destination.path)
-                        if exists && !knownIssues.contains(name) { continue }
-                        let pending = media.appendingPathComponent(UUID().uuidString)
-                        defer { try? manager.removeItem(at: pending) }
-                        try manager.copyItem(at: source, to: pending)
-                        if exists {
-                            guard (try? attachment.verify(file: pending)) != nil else { continue }
-                            _ = try manager.replaceItemAt(destination, withItemAt: pending)
+                    let competingMatches = Dictionary(grouping: matches.keys, by: { matches[$0] ?? "" })
+                    for entry in batch.entries {
+                        let proposedID = matches[entry.id]
+                        var reason = unresolved[entry.id]
+                        if (proposedID.flatMap { competingMatches[$0]?.count } ?? 0) > 1 {
+                            reason = "Multiple source records target one archived record"
+                        } else if proposedID == nil && archive.messages[entry.id] == nil
+                                  && (conversations[entry.conversation]?.count ?? 0) > 1 {
+                            reason = reason ?? "Conversation has multiple archive destinations"
+                        }
+                        if let reason {
+                            matchReasons[reason, default: 0] += 1
+                            continue
+                        }
+                        let mergedSources = proposedID.flatMap { archive.messages[$0] }
+                            .map { $0.isDesktopEntry != entry.isDesktopEntry } ?? false
+                        var entry = entry
+                        if let proposedID, let old = archive.messages[proposedID] {
+                            aliases[entry.id] = proposedID
+                            entry.id = proposedID
+                            entry.conversation = old.conversation
+                        } else if let conversation = conversations[entry.conversation]?.first {
+                            entry.conversation = conversation
+                        }
+                        if encountered.insert(entry.id).inserted && archive.messages[entry.id] != nil {
+                            alreadyArchived += 1
+                        }
+                        for attachment in entry.attachments {
+                            guard let name = attachment.encryptedName else { continue }
+                            let source = batch.mediaRoot.appendingPathComponent(String(name.prefix(2))).appendingPathComponent(name)
+                            let destination = media.appendingPathComponent(name)
+                            let manager = FileManager.default
+                            guard !copiedMedia.contains(name), manager.fileExists(atPath: source.path) else { continue }
+                            let exists = manager.fileExists(atPath: destination.path)
+                            if exists && !knownIssues.contains(name) { continue }
+                            let pending = media.appendingPathComponent(UUID().uuidString)
+                            defer { try? manager.removeItem(at: pending) }
+                            try manager.copyItem(at: source, to: pending)
+                            if exists {
+                                guard (try? attachment.verify(file: pending)) != nil else { continue }
+                                _ = try manager.replaceItemAt(destination, withItemAt: pending)
+                            } else {
+                                try manager.moveItem(at: pending, to: destination)
+                            }
+                            copiedMedia.insert(name)
+                        }
+                        if let old = archive.messages[entry.id] {
+                            let newest = old.snapshot > entry.snapshot ? old : entry
+                            let previous = old.snapshot > entry.snapshot ? entry : old
+                            let hasSupplementalMedia = mergedSources && newest.hasEquivalentAttachmentSubset(of: previous)
+                            let primaryMedia = hasSupplementalMedia && previous.attachments.count > newest.attachments.count
+                                ? previous.attachments : newest.attachments
+                            let alternateMedia = hasSupplementalMedia && previous.attachments.count > newest.attachments.count
+                                ? newest.attachments : previous.attachments
+                            let preferred = mergedSources ? primaryMedia.map { current in
+                                guard current.hash.count == 32, !available(current, excluding: knownIssues, copied: copiedMedia),
+                                      let fallback = alternateMedia.first(where: {
+                                          $0.hash == current.hash && available($0, excluding: knownIssues, copied: copiedMedia)
+                                      }) else { return current }
+                                return fallback
+                            } : newest.attachments
+                            let retained = Set(preferred.compactMap(\.encryptedName))
+                            let retainedHashes = Set(preferred.filter {
+                                available($0, excluding: knownIssues, copied: copiedMedia)
+                            }.map(\.hash))
+                            let earlier = alternateMedia.filter {
+                                guard let name = $0.encryptedName else { return false }
+                                if hasSupplementalMedia { return false }
+                                return !retained.contains(name) && (!mergedSources || !retainedHashes.contains($0.hash))
+                            }
+                            let deleted = ["Deleted message", "Removed by an admin"].contains(newest.text)
+                            let sameMessage = newest.text == previous.text && newest.links == previous.links &&
+                                newest.attachments.map(\.hash) == previous.attachments.map(\.hash)
+                            archive.messages[entry.id] = Entry(id: newest.id, conversation: newest.conversation,
+                                name: newest.name, author: newest.author, timestamp: newest.timestamp,
+                                outgoing: newest.outgoing, text: deleted && !previous.text.isEmpty ? previous.text : newest.text,
+                                quote: newest.quote, links: deleted ? previous.links : newest.links,
+                                attachments: preferred + earlier, snapshot: newest.snapshot,
+                                readReceipts: ReadReceipt.merge(newest.readReceipts, (sameMessage || hasSupplementalMedia) ? previous.readReceipts : nil),
+                                call: newest.call?.retainingEnd(from: previous.call) ?? previous.call,
+                                revisions: newest.revisions ?? previous.revisions,
+                                reactions: sameMessage ? (newest.reactions ?? previous.reactions) : newest.reactions)
                         } else {
-                            try manager.moveItem(at: pending, to: destination)
+                            archive.messages[entry.id] = entry
                         }
-                        copiedMedia.insert(name)
                     }
-                    if let old = archive.messages[entry.id] {
-                        let newest = old.snapshot > entry.snapshot ? old : entry
-                        let previous = old.snapshot > entry.snapshot ? entry : old
-                        let hasSupplementalMedia = mergedSources && newest.hasEquivalentAttachmentSubset(of: previous)
-                        let primaryMedia = hasSupplementalMedia && previous.attachments.count > newest.attachments.count
-                            ? previous.attachments : newest.attachments
-                        let alternateMedia = hasSupplementalMedia && previous.attachments.count > newest.attachments.count
-                            ? newest.attachments : previous.attachments
-                        let preferred = mergedSources ? primaryMedia.map { current in
-                            guard current.hash.count == 32, !available(current, excluding: knownIssues, copied: copiedMedia),
-                                  let fallback = alternateMedia.first(where: {
-                                      $0.hash == current.hash && available($0, excluding: knownIssues, copied: copiedMedia)
-                                  }) else { return current }
-                            return fallback
-                        } : newest.attachments
-                        let retained = Set(preferred.compactMap(\.encryptedName))
-                        let retainedHashes = Set(preferred.filter {
-                            available($0, excluding: knownIssues, copied: copiedMedia)
-                        }.map(\.hash))
-                        let earlier = alternateMedia.filter {
-                            guard let name = $0.encryptedName else { return false }
-                            if hasSupplementalMedia { return false }
-                            return !retained.contains(name) && (!mergedSources || !retainedHashes.contains($0.hash))
-                        }
-                        let deleted = ["Deleted message", "Removed by an admin"].contains(newest.text)
-                        let sameMessage = newest.text == previous.text && newest.links == previous.links &&
-                            newest.attachments.map(\.hash) == previous.attachments.map(\.hash)
-                        archive.messages[entry.id] = Entry(id: newest.id, conversation: newest.conversation,
-                            name: newest.name, author: newest.author, timestamp: newest.timestamp,
-                            outgoing: newest.outgoing, text: deleted && !previous.text.isEmpty ? previous.text : newest.text,
-                            quote: newest.quote, links: deleted ? previous.links : newest.links,
-                            attachments: preferred + earlier, snapshot: newest.snapshot,
-                            readReceipts: ReadReceipt.merge(newest.readReceipts, (sameMessage || hasSupplementalMedia) ? previous.readReceipts : nil),
-                            call: newest.call?.retainingEnd(from: previous.call) ?? previous.call,
-                            revisions: newest.revisions ?? previous.revisions,
-                            reactions: sameMessage ? (newest.reactions ?? previous.reactions) : newest.reactions)
-                    } else {
-                        archive.messages[entry.id] = entry
+                    if batch.desktopMediaCounts != nil {
+                        repairedReferences += try repairAttachments(in: &archive, using: batch,
+                                                                   knownIssues: knownIssues, copied: &copiedMedia)
                     }
+                    if archive.imports.insert(batch.fingerprint).inserted { count += 1 }
                 }
-                if batch.desktopMediaCounts != nil {
-                    repairedReferences += try repairAttachments(in: &archive, using: batch,
-                                                               knownIssues: knownIssues, copied: &copiedMedia)
+                let added = archive.messages.count - before
+                archive.sourceAliases = aliases.isEmpty ? nil : aliases
+                archive.receipt = try audit(archive, importCounts: (count, added, alreadyArchived))
+                archive.receipt?.uncertainMatches = matchReasons.values.reduce(0, +)
+                archive.receipt?.matchReasons = matchReasons
+                archive.receipt?.desktopMediaCounts = desktopMediaCounts
+                archive.receipt?.desktopImportCounts = desktopImportCounts
+                if desktopMediaCounts != nil { archive.receipt?.repairedAttachmentReferences = repairedReferences }
+                if let previousIssueIDs, let current = archive.receipt {
+                    let currentIDs = Set(current.issues.map(\.id))
+                    archive.receipt?.previousAttachmentIssues = previousIssueIDs.count
+                    archive.receipt?.newAttachmentIssues = currentIDs.subtracting(previousIssueIDs).count
+                    archive.receipt?.resolvedAttachmentIssues = previousIssueIDs.subtracting(currentIDs).count
                 }
-                if archive.imports.insert(batch.fingerprint).inserted { count += 1 }
-            }
-            let added = archive.messages.count - before
-            archive.sourceAliases = aliases.isEmpty ? nil : aliases
-            archive.receipt = try audit(archive, importCounts: (count, added, alreadyArchived))
-            archive.receipt?.uncertainMatches = matchReasons.values.reduce(0, +)
-            archive.receipt?.matchReasons = matchReasons
-            archive.receipt?.desktopMediaCounts = desktopMediaCounts
-            archive.receipt?.desktopImportCounts = desktopImportCounts
-            if desktopMediaCounts != nil { archive.receipt?.repairedAttachmentReferences = repairedReferences }
-            if let previousIssueIDs, let current = archive.receipt {
-                let currentIDs = Set(current.issues.map(\.id))
-                archive.receipt?.previousAttachmentIssues = previousIssueIDs.count
-                archive.receipt?.newAttachmentIssues = currentIDs.subtracting(previousIssueIDs).count
-                archive.receipt?.resolvedAttachmentIssues = previousIssueIDs.subtracting(currentIDs).count
-            }
-            try save(archive, salt: salt, key: key)
-            return (archive, added, count)
+                try save(archive, salt: salt, key: key)
+                return (archive, added, count)
+
             } catch {
                 do {
                     try restoreImportRecoveryBackup(recoveryBackup)
