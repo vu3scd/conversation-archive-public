@@ -7,6 +7,12 @@ extension SignalDesktop {
         let calls: [Call]
         let attachments: [Media]
         let reactions: [Reaction]
+        let excludedMessageTypes: [MessageTypeCount]
+    }
+
+    private struct MessageTypeCount: Decodable {
+        let type: String?
+        let count: Int
     }
 
     private struct Conversation: Decodable {
@@ -142,13 +148,23 @@ extension SignalDesktop {
             return true
         }, by: { $0.messageId ?? "" })
         let names = Dictionary(rows.conversations.map { ($0.identity, $0.title) }, uniquingKeysWith: { first, _ in first })
+        var importCounts: [String: Int] = [
+            "Messages returned by Signal": rows.messages.count,
+            "Reactions returned by Signal": rows.reactions.count,
+            "Other Signal message types outside the current import scope": rows.excludedMessageTypes.reduce(0) { $0 + $1.count }
+        ]
+        var revisionCount = 0
+        var reactionCount = 0
         let profileID = Data(profile.path.utf8).sha.hex
         let namespace = "desktop-" + profileID
         let time = UInt64(Date().timeIntervalSince1970 * 1000)
         var linkedCalls = Set<String>()
         var mediaCounts: [String: Int] = [:]
         var entries = try rows.messages.compactMap { message -> Entry? in
-            guard let thread = conversations[message.conversationId] else { return nil }
+            guard let thread = conversations[message.conversationId] else {
+                importCounts["Messages skipped: unresolved conversation reference", default: 0] += 1
+                return nil
+            }
             let info = DesktopJSON(message.json)
             let outgoing = message.type == "outgoing"
             let sender = outgoing ? "self" : (Conversation.contact(message.sourceServiceId)
@@ -185,6 +201,8 @@ extension SignalDesktop {
                 let reactionTime = reaction.timestamp.flatMap { $0 > 0 ? UInt64($0) : nil }
                 return MessageReaction(emoji: emoji, author: reactionAuthor, timestamp: reactionTime)
             }
+            revisionCount += revisions.count
+            reactionCount += messageReactions.count
             let previews = info.fields["preview"] as? [[String: Any]] ?? []
             let threadID = namespace + ":" + thread.identity
             return Entry(id: threadID + ":" + sender + ":" + String(message.sent_at) + ":desktop-" + message.id,
@@ -196,6 +214,10 @@ extension SignalDesktop {
                          revisions: revisions.isEmpty ? nil : revisions,
                          reactions: messageReactions.isEmpty ? nil : messageReactions)
         }
+        importCounts["Edit history revisions imported"] = revisionCount
+        importCounts["Message reactions imported"] = reactionCount
+        importCounts["Messages imported"] = entries.count
+
         for call in rows.calls where !linkedCalls.contains(call.callId) {
             let thread = conversations[call.peerId] ?? rows.conversations.first {
                 $0.serviceId == call.peerId || $0.groupId == call.peerId
@@ -207,7 +229,9 @@ extension SignalDesktop {
                                  timestamp: call.timestamp, outgoing: outgoing, text: call.record.type,
                                  quote: "", links: [], attachments: [], snapshot: time, call: call.record))
         }
-        return ArchiveImport(entries: entries, fingerprint: "desktop:" + fingerprint, mediaRoot: mediaRoot, desktopMediaCounts: mediaCounts)
+        importCounts["Standalone call records imported"] = entries.filter { $0.call != nil }.count
+        return ArchiveImport(entries: entries, fingerprint: "desktop:" + fingerprint, mediaRoot: mediaRoot,
+                             desktopMediaCounts: mediaCounts, desktopImportCounts: importCounts)
     }
 
     static func decodeAttachmentHash(_ value: String) -> Data? {
@@ -285,7 +309,8 @@ extension SignalDesktop {
             messages: query("SELECT id,conversationId,type,body,sourceServiceId,source,json_object('sendStateByConversationId',json_extract(json,'$.sendStateByConversationId'),'preview',json_extract(json,'$.preview'),'quote',json_extract(json,'$.quote'),'editHistory',json_extract(json,'$.editHistory')) AS json,callId,sent_at FROM messages WHERE (type IN ('incoming','outgoing') OR callId IS NOT NULL) AND sent_at > 0 AND conversationId IS NOT NULL AND id IS NOT NULL AND isViewOnce IS NOT 1 AND isErased IS NOT 1 AND (expires_at IS NULL OR expires_at = 0 OR expires_at > unixepoch() * 1000) ORDER BY id"),
             calls: query('SELECT callId,peerId,mode,type,direction,status,timestamp,endedTimestamp FROM callsHistory ORDER BY callId'),
             attachments: query("SELECT messageId,path,localKey,plaintextHash,contentType,fileName,caption,size,editHistoryIndex FROM message_attachments WHERE isViewOnce IS NOT 1 ORDER BY messageId,editHistoryIndex,orderInMessage"),
-            reactions: query("SELECT emoji,fromId,messageId,timestamp FROM reactions WHERE messageId IS NOT NULL AND emoji IS NOT NULL ORDER BY messageId,timestamp")
+            reactions: query("SELECT emoji,fromId,messageId,timestamp FROM reactions WHERE messageId IS NOT NULL AND emoji IS NOT NULL ORDER BY messageId,timestamp"),
+            excludedMessageTypes: query("SELECT type,COUNT(*) AS count FROM messages WHERE (type NOT IN ('incoming','outgoing') OR type IS NULL) AND callId IS NULL AND isViewOnce IS NOT 1 AND isErased IS NOT 1 AND (expires_at IS NULL OR expires_at = 0 OR expires_at > unixepoch() * 1000) GROUP BY type ORDER BY type")
           }));
         } finally { addon.databaseClose(db); }
         """#
