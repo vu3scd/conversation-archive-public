@@ -16,7 +16,7 @@ The safe next step is a format-specific compatibility test harness and validatio
 
 Reviewed README.md, docs/DEVELOPMENT.md, docs/TROUBLESHOOTING.md, Archive.swift, Proto.swift and Reader.swift.
 
-The README describes two distinct import paths: direct import from a local Signal Desktop database (documented schema 1890, Keychain authorization and installed SQLCipher module), and import from a supported version 1 Signal Desktop backup snapshot using its recovery key and shared files directory. The development guide identifies Archive.swift as the backup decoder, attachment verifier and archive data-model implementation.
+The README describes two distinct import paths: direct import from a local Signal Desktop database (documented schema 1890, Keychain authorization and installed SQLCipher module), and import from a supported version 1 Signal Desktop backup snapshot using its recovery key and shared files directory. The development guide identifies Archive.swift as the backup decoder, attachment verifier and archive data-model implementation. The research branch now also has a schema-1890 direct-import change for edit history, reaction rows and attachment references indexed by edit-history revision.
 
 ### Signal Desktop — https://github.com/signalapp/Signal-Desktop
 
@@ -96,20 +96,17 @@ Use Signal's unencrypted v2 .binproto fixtures only in a separate v2 research/te
 
 ### P1 — Preserve message revisions and reactions
 
-The current reader now extracts `ChatItem.revisions` (field 6) and `StandardMessage.reactions` (field 6) from the v1 local backup payload. Revisions are retained as timestamped text/attachment-count snapshots, ordered as supplied by Signal; reactions retain emoji, resolved author display name and timestamp. The Reader UI exposes both in expandable sections beneath the message. The parser tests now include synthetic nested protobuf records for both fields. Store merge logic also retains these optional fields when reconciling repeat imports instead of dropping them during Entry reconstruction. This does not yet import edit-history rows from the direct Signal Desktop database path; that SQL query still needs a separate schema-aware review.
+The backup reader extracts `ChatItem.revisions` (field 6) and reactions from the supported message variants in the v1 local backup payload. Revisions are retained as timestamped text/attachment-count snapshots; reactions retain emoji, resolved author display name and optional timestamp. The Reader UI exposes both in expandable sections. Store merge logic retains these fields during repeat imports. The direct Signal Desktop importer now also reads the `editHistory` JSON property from `messages.json`, counts historical attachment rows using `message_attachments.editHistoryIndex`, and imports reaction rows from the `reactions` table using `messageId`, `emoji`, `fromId` and `timestamp`. Historical attachment rows are counted for their revision rather than incorrectly mixed into the current message's attachment list. These SQL fields were checked against Signal Desktop's current `DATABASE_SCHEMA.md`, `model-types.std.ts`, `Server.node.ts` and `hydration.std.ts`. A pure Foundation helper and regression tests were added for the JSON-to-model mapping; live schema-1890 database fixtures are still required.
 
 ### P1 — Deleted messages, stickers and voice/media
 
-The existing backup reader already maps remote-deleted and admin-deleted message records to explicit timeline labels, and it has basic sticker/view-once/story attachment pointer handling. Do not replace a deletion tombstone with guessed content. Preserve the current merge safeguard that avoids overwriting previously archived content with a later deletion marker. Sticker pack metadata/rendering and voice-message presentation are not yet first-class archive features; media should remain exportable as verified attachments even when the UI cannot render its semantic type.
+The backup reader maps remote/admin deletion markers to explicit timeline labels, retains sticker and view-once attachment pointers, and records voice/GIF/borderless attachment flags. Reactions are collected from standard, contact, sticker, view-once, story-reply and poll message variants. The Reader identifies voice messages with a waveform icon and labels sticker/view-once attachments. Full sticker-pack rendering and in-app audio playback remain future enhancements. Do not replace a deletion tombstone with guessed content; preserve the merge safeguard against later deletion markers overwriting previously archived content.
 
 ### P1 — Improve validation reporting
-- Fatal format errors: malformed framing, invalid lengths and impossible structures.
-- Authentication errors: wrong key or failed integrity/authentication check.
-- Unsupported version: validly detected version not implemented by this build.
-- Unknown/unsupported content: preserve or report where possible; do not silently label it fully imported.
-- Recoverable media issues: missing media should not discard otherwise valid messages.
 
-Use actionable, privacy-safe messages and diagnostic categories/codes. Never expose keys, message contents or contact information in logs.
+The direct Signal Desktop import now records aggregate coverage counts for messages returned/imported, edit-history revisions, reactions, standalone call records, message types intentionally outside the current import scope, and messages skipped because their conversation reference could not be resolved. These appear in the Verification Report alongside the existing attachment availability/verification counts. The import mapping is factored into `DesktopImportMetadata.swift` with a separate Foundation-only regression suite.
+
+Still required across all importers: distinguish fatal framing errors, authentication errors, unsupported versions, unknown/unsupported content, unresolved references and recoverable media failures. Do not silently label partially understood input as completely imported. Keep diagnostics aggregate and privacy-safe; never expose keys, plaintext messages, phone numbers, service IDs, contact names or raw database rows.
 
 ### P1 — Review streaming, resource limits and path safety
 
@@ -117,7 +114,7 @@ Signal's current code uses stream-oriented processing and explicit buffering. Ou
 
 ### P2 — Unknown-field and forward-compatibility policy
 
-Our protobuf reader can skip supported wire encodings, but the application should distinguish parsed-with-unknown-fields from fully understood. Add counters/warnings to the import report where feasible. Do not fail a whole import merely because a frame explicitly permits an unset/unknown item to be skipped.
+The generic protobuf reader skips supported wire encodings, but it is not schema-aware and therefore cannot currently count which field numbers are unknown for a particular message type. A future schema-aware v1/v2 decoder should distinguish parsed-with-unknown-fields from fully understood. Do not fail a whole import merely because a frame explicitly permits an unset/unknown item to be skipped. The v2-specific format boundary and implementation plan are documented separately in `docs/SIGNAL_V2_BACKUP_IMPLEMENTATION_PLAN.md`.
 
 ## Licensing and provenance
 
@@ -142,4 +139,4 @@ This review records observations and design lessons; it does not copy Signal sou
 
 ## Review outcome
 
-A narrowly scoped hardening change is included in Proto.swift: protobuf field numbers are validated before conversion to Int, and metadata, main-envelope and attachment file sizes are checked before loading. The production reader now preserves v1 message revisions and reactions in the archive model and displays them in the Reader UI. It also retains media-kind flags for voice messages, GIFs and borderless media, labels sticker/view-once attachments, and collects reactions from the other supported message variants. Deleted-message markers, stickers and view-once attachments were reviewed; existing tombstone and attachment handling is retained, with richer sticker/voice presentation still outstanding. The earlier 14-case parser suite passed with Swift 6.2.1 on Linux; four additional nested revision/reaction/voice/unknown-field cases have since been added but have not yet been confirmed by a successful CI run. GitHub Actions runs observed for this branch have been cancelled, and the universal macOS build and real v1 backup integration tests have not yet been run. Before merging, obtain a successful macOS CI run and test controlled v1 backups containing edits, reactions, deletion markers, stickers and voice messages. No cryptographic derivation or new backup-format support was added.
+A narrowly scoped hardening change is included in Proto.swift: protobuf field numbers are validated before conversion to Int, and metadata, main-envelope and attachment file sizes are checked before loading. The production backup reader preserves message revisions and reactions, media-kind flags and deletion tombstones. The direct SQLCipher importer now reads message edit history, historical attachment counts and reaction rows from the schema-1890 database, with separate pure-Foundation mapping tests. The Verification Report displays aggregate direct-import coverage and attachment diagnostics. The 18-case protobuf suite and the new desktop metadata suite still need a successful run; GitHub Actions jobs on this branch have repeatedly been cancelled, so the latest branch state has not been validated by CI. The universal macOS build and live Signal Desktop database/v1 backup integration tests remain unverified. Before merging, obtain successful test and build runs and test controlled fixtures containing edits, reactions, deletion markers, stickers, voice messages, missing media and unresolved references. No v2 production decoder or new cryptographic derivation was added.
