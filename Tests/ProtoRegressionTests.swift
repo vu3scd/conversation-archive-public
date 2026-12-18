@@ -82,6 +82,21 @@ enum ProtoRegressionTests {
             }
         }
 
+        check("decode voice-message attachment flag") {
+            let standard = try Proto(Data([0x1a, 0x02, 0x10, 0x01]))
+            let attachments = try standard.children(3)
+            guard attachments.count == 1, attachments[0].numbers[2] == 1 else {
+                throw TestFailure.assertion
+            }
+        }
+
+        check("skip unknown varint fields without losing known fields") {
+            let message = try Proto(Data([0x08, 0x2a, 0xf0, 0x01, 0x07]))
+            guard message.numbers[1] == 42, message.numbers[30] == 7 else {
+                throw TestFailure.assertion
+            }
+        }
+
         check("skip valid fixed-width fields") {
             let message = try Proto(Data([0x09, 1, 2, 3, 4, 5, 6, 7, 8,
                                           0x15, 9, 10, 11, 12,
