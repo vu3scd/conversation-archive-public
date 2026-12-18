@@ -96,7 +96,7 @@ Use Signal's unencrypted v2 .binproto fixtures only in a separate v2 research/te
 
 ### P1 — Preserve message revisions and reactions
 
-The current reader now extracts `ChatItem.revisions` (field 6) and `StandardMessage.reactions` (field 6) from the v1 local backup payload. Revisions are retained as timestamped text/attachment-count snapshots, ordered as supplied by Signal; reactions retain emoji, resolved author display name and timestamp. The Reader UI exposes both in expandable sections beneath the message. The parser tests now include synthetic nested protobuf records for both fields. This does not yet import edit-history rows from the direct Signal Desktop database path; that SQL query still needs a separate schema-aware review.
+The current reader now extracts `ChatItem.revisions` (field 6) and `StandardMessage.reactions` (field 6) from the v1 local backup payload. Revisions are retained as timestamped text/attachment-count snapshots, ordered as supplied by Signal; reactions retain emoji, resolved author display name and timestamp. The Reader UI exposes both in expandable sections beneath the message. The parser tests now include synthetic nested protobuf records for both fields. Store merge logic also retains these optional fields when reconciling repeat imports instead of dropping them during Entry reconstruction. This does not yet import edit-history rows from the direct Signal Desktop database path; that SQL query still needs a separate schema-aware review.
 
 ### P1 — Deleted messages, stickers and voice/media
 
