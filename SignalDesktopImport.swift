@@ -6,7 +6,7 @@ extension SignalDesktop {
         let messages: [Message]
         let calls: [Call]
         let attachments: [Media]
-        let reactions: [Reaction]
+        let reactions: [DesktopReactionRecord]
         let excludedMessageTypes: [MessageTypeCount]
     }
 
@@ -46,13 +46,6 @@ extension SignalDesktop {
         let id, conversationId, type: String
         let body, sourceServiceId, source, json, callId: String?
         let sent_at: UInt64
-    }
-
-    private struct Reaction: Decodable {
-        let emoji: String?
-        let fromId: String?
-        let messageId: String?
-        let timestamp: Int64?
     }
 
     private struct Call: Decodable {
@@ -187,20 +180,16 @@ extension SignalDesktop {
             }
             let media = try (attachments[message.id] ?? []).map { try stageMedia($0, into: mediaRoot, counts: &mediaCounts) }
             let history = info.fields["editHistory"] as? [[String: Any]] ?? []
-            let revisions = history.enumerated().compactMap { index, revision -> MessageRevision? in
-                guard let rawTimestamp = revision["timestamp"] as? NSNumber,
-                      rawTimestamp.int64Value > 0 else { return nil }
-                let count = revisionAttachmentCounts[message.id + ":" + String(index)] ?? 0
-                return MessageRevision(timestamp: rawTimestamp.uint64Value,
-                                       text: revision["body"] as? String ?? "",
-                                       attachmentCount: count)
-            }
-            let messageReactions = (reactions[message.id] ?? []).compactMap { reaction -> MessageReaction? in
-                guard let emoji = reaction.emoji, !emoji.isEmpty else { return nil }
-                let reactionAuthor = reaction.fromId.flatMap { conversations[$0]?.title } ?? "Unknown participant"
-                let reactionTime = reaction.timestamp.flatMap { $0 > 0 ? UInt64($0) : nil }
-                return MessageReaction(emoji: emoji, author: reactionAuthor, timestamp: reactionTime)
-            }
+            let historyAttachmentCounts = Dictionary(uniqueKeysWithValues: history.indices.map { index in
+                (index, revisionAttachmentCounts[message.id + ":" + String(index)] ?? 0)
+            })
+            let revisions = DesktopImportMetadata.revisions(from: history, attachmentCounts: historyAttachmentCounts)
+                .map { MessageRevision(timestamp: $0.timestamp, text: $0.text, attachmentCount: $0.attachmentCount) }
+            let conversationNames = Dictionary(conversations.map { ($0.key, $0.value.title) },
+                                               uniquingKeysWith: { first, _ in first })
+            let messageReactions = DesktopImportMetadata.reactions(from: reactions[message.id] ?? [],
+                                                                   conversationNames: conversationNames)
+                .map { MessageReaction(emoji: $0.emoji, author: $0.author, timestamp: $0.timestamp) }
             revisionCount += revisions.count
             reactionCount += messageReactions.count
             let previews = info.fields["preview"] as? [[String: Any]] ?? []
