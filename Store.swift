@@ -28,13 +28,15 @@ struct VerificationReceipt: Codable {
 }
 
 enum StorageError: LocalizedError {
-    case unavailable, noArchive, destination, passwordLength
+    case unavailable, noArchive, destination, passwordLength, backupFailed, rollbackFailed
     var errorDescription: String? {
         switch self {
         case .passwordLength: "Choose a new password of at least 12 characters."
         case .unavailable: "The archive folder is unavailable. Reconnect the drive and choose the folder again."
         case .noArchive: "Choose the folder containing an existing Conversation Archive database."
         case .destination: "Choose a different location. The destination archive must not already exist."
+        case .backupFailed: "The archive could not be backed up safely. The import was cancelled and your existing archive was not changed."
+        case .rollbackFailed: "The import failed and automatic rollback could not be completed. Your pre-import backup has been preserved in the ImportBackups folder. Do not delete it."
         }
     }
 }
@@ -155,6 +157,8 @@ struct Store {
 
     func merge(_ imports: [ArchiveImport], salt: Data, key: SymmetricKey) throws -> (Archive, Int, Int) {
         try withLock {
+            let recoveryBackup = try createImportRecoveryBackup()
+            do {
             var archive = try decode(Data(contentsOf: database), salt: salt, key: key)
             try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true,
                                                     attributes: [.posixPermissions: 0o700])
@@ -310,6 +314,78 @@ struct Store {
             }
             try save(archive, salt: salt, key: key)
             return (archive, added, count)
+            } catch {
+                do {
+                    try restoreImportRecoveryBackup(recoveryBackup)
+                } catch {
+                    throw StorageError.rollbackFailed
+                }
+                throw error
+            }
+        }
+    }
+
+    /// Creates a durable pre-import copy of the encrypted archive database and its media.
+    /// A failed backup aborts the import before any archive or media mutation can occur.
+    private func createImportRecoveryBackup() throws -> URL {
+        let manager = FileManager.default
+        let backups = root.appendingPathComponent("ImportBackups", isDirectory: true)
+        let identifier = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+            + "-" + UUID().uuidString
+        let final = backups.appendingPathComponent(identifier, isDirectory: true)
+        let staging = backups.appendingPathComponent(".staging-" + UUID().uuidString, isDirectory: true)
+        do {
+            try manager.createDirectory(at: backups, withIntermediateDirectories: true,
+                                        attributes: [.posixPermissions: 0o700])
+            try manager.createDirectory(at: staging, withIntermediateDirectories: false,
+                                        attributes: [.posixPermissions: 0o700])
+            guard manager.fileExists(atPath: database.path) else { throw StorageError.backupFailed }
+            try manager.copyItem(at: database, to: staging.appendingPathComponent("archive.db"))
+            if manager.fileExists(atPath: media.path) {
+                try manager.copyItem(at: media, to: staging.appendingPathComponent("Media", isDirectory: true))
+            }
+            try manager.createDirectory(at: staging.appendingPathComponent("Media", isDirectory: true),
+                                        withIntermediateDirectories: true,
+                                        attributes: [.posixPermissions: 0o700])
+            try Data((identifier + "\nCreated before an archive import. Contains the encrypted archive database and media.\n")
+                .utf8).write(to: staging.appendingPathComponent("BACKUP-INFO.txt"), options: .atomic)
+            try manager.moveItem(at: staging, to: final)
+            return final
+        } catch {
+            try? manager.removeItem(at: staging)
+            try? manager.removeItem(at: final)
+            throw StorageError.backupFailed
+        }
+    }
+
+    /// Restores the pre-import database and media if any import or final archive save fails.
+    /// The backup itself is never removed, even after a successful rollback.
+    private func restoreImportRecoveryBackup(_ backup: URL) throws {
+        let manager = FileManager.default
+        let stagedDatabase = root.appendingPathComponent(".rollback-db-" + UUID().uuidString)
+        let stagedMedia = root.appendingPathComponent(".rollback-media-" + UUID().uuidString, isDirectory: true)
+        let previousMedia = root.appendingPathComponent(".failed-import-media-" + UUID().uuidString, isDirectory: true)
+        defer {
+            try? manager.removeItem(at: stagedDatabase)
+            try? manager.removeItem(at: stagedMedia)
+        }
+        try manager.copyItem(at: backup.appendingPathComponent("archive.db"), to: stagedDatabase)
+        try manager.copyItem(at: backup.appendingPathComponent("Media", isDirectory: true), to: stagedMedia)
+        guard Darwin.rename(stagedDatabase.path, database.path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        let hadMedia = manager.fileExists(atPath: media.path)
+        if hadMedia {
+            try manager.moveItem(at: media, to: previousMedia)
+        }
+        do {
+            try manager.moveItem(at: stagedMedia, to: media)
+            if hadMedia { try? manager.removeItem(at: previousMedia) }
+        } catch {
+            if hadMedia && !manager.fileExists(atPath: media.path) {
+                try? manager.moveItem(at: previousMedia, to: media)
+            }
+            throw error
         }
     }
 
