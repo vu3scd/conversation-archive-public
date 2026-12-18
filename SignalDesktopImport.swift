@@ -137,8 +137,9 @@ extension SignalDesktop {
             $0.messageId + ":" + String($0.editHistoryIndex)
         }.mapValues(\.count)
         let reactions = Dictionary(grouping: rows.reactions.filter {
-            guard let messageId = $0.messageId, !$0.emoji.isEmptyOrNil else { return false }
-            return !messageId.isEmpty
+            guard let messageId = $0.messageId, !messageId.isEmpty,
+                  let emoji = $0.emoji, !emoji.isEmpty else { return false }
+            return true
         }, by: { $0.messageId ?? "" })
         let names = Dictionary(rows.conversations.map { ($0.identity, $0.title) }, uniquingKeysWith: { first, _ in first })
         let profileID = Data(profile.path.utf8).sha.hex
